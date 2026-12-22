@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+.next/
+out/
+dist/
+.netlify/
+
+# Environment variables and secrets
+.env
+.env.local
+.env.*
+!.env.example
+
+# Logs
+*.log
