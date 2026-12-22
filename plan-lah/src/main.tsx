@@ -1,120 +1,884 @@
-import React,{useEffect,useState} from 'react'
-import {createRoot} from 'react-dom/client'
-import {motion,MotionConfig} from 'framer-motion'
-import {DndContext,closestCenter,KeyboardSensor,PointerSensor,useSensor,useSensors} from '@dnd-kit/core'
-import {SortableContext,arrayMove,sortableKeyboardCoordinates,useSortable,verticalListSortingStrategy} from '@dnd-kit/sortable'
-import {CSS} from '@dnd-kit/utilities'
-import {create} from 'zustand'
-import {persist} from 'zustand/middleware'
-import {ArrowRight,CalendarDays,ChevronDown,Coffee,Compass,Gamepad2,Gift,GripVertical,Lock,MapPin,Mic,Navigation,ShoppingBag,Sparkles,TrainFront,TreePine,Users,Wallet,X,Zap} from 'lucide-react'
-import {abilities,assess,clock,eventSchema,fallbackEvent,generate,mockFriends,route,scenarioSchema,venue,venues} from './game'
-import type {Ability,Event,Mode,Plan} from './game'
+import { useState, useEffect, useRef, useMemo } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  closestCenter,
+} from '@dnd-kit/core'
+import {
+  SortableContext,
+  useSortable,
+  arrayMove,
+  sortableKeyboardCoordinates,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable'
+import { CSS } from '@dnd-kit/utilities'
+import { MotionConfig, motion } from 'framer-motion'
+import {
+  Navigation,
+  Coffee,
+  ShoppingBag,
+  Gamepad2,
+  Utensils,
+  GripVertical,
+} from 'lucide-react'
+import {
+  incidentFor,
+  blank,
+  defaults,
+  describe,
+  evaluate,
+  generate,
+  hint,
+  item,
+  modes,
+  roundSchema,
+  planSchema,
+  shuffled,
+  solve,
+  tools,
+  type Plan,
+  type Round,
+} from './game'
+import { answer, field, type Topic } from './chat'
 import './style.css'
 
-const birthday='Birthday Mission'
-const opening={mode:'Friday Night Run' as Mode,friends:mockFriends,stops:[] as Plan['stops'],start:1080,backup:null,booked:null,pin:false,shield:false}
-type Run={plan:Plan;phase:'plan'|'outing'|'result';actions:number;momentum:number;scouted:string[];position:string;selected:string;event:Event|null;step:number;extra:number;delay:number;absent:number[];used:Ability[];runs:number;source:string;message:string}
-const fresh:Run={plan:opening,phase:'plan',actions:9,momentum:100,scouted:[],position:'lrt',selected:'lrt',event:null,step:0,extra:0,delay:0,absent:[],used:[],runs:0,source:'Mock scenario',message:''}
-const useRun=create<Run>()(persist(()=>fresh,{name:'plan-lah-v1'}))
-const update=useRun.setState
-const colors=['#ffba75','#aac1ff','#f4a6d0','#9fe3bd']
-const icons=[Coffee,ShoppingBag,Mic,Gamepad2,TrainFront,TreePine]
-const toolNotes=['Reveal all four favourite venues','Reveal hidden priorities and travel times','Hold the selected venue and extend its slot','Save a scouted alternative for the outing','Reduce transport delays','Cover up to RM8 of a budget gap']
-async function chaos(payload:object){
- if(import.meta.env.DEV&&import.meta.env.VITE_LIVE_AI!=='true') throw Error('Mock mode')
- const result=await fetch('/.netlify/functions/chaos',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(9500)})
- if(!result.ok)throw Error('Unavailable')
- return result.json()
+const saveKey = 'plan-lah-v3'
+const topics: Topic[] = ['budget', 'diet', 'day']
+const colors = ['#ffba75', '#aac1ff', '#f4a6d0', '#9fe3bd']
+function fresh(round: Round, runs = 0) {
+  return {
+    round,
+    runs,
+    p: blank,
+    selected: round.pool[0],
+    scouted: [] as number[],
+    used: [] as number[],
+    messages: [] as { text: string; reply: string }[],
+    revealed: [] as string[],
+    retry: false,
+    feedback: '',
+    report: '',
+    snapshot: '',
+    stage: 'locations',
+    backup: null as Plan | null,
+  }
 }
-function SortableStop({id,arrival,remove}:{id:string;arrival:number;remove:()=>void}){
- const {attributes,listeners,setNodeRef,transform,transition}=useSortable({id})
- return <div className="slot" ref={setNodeRef} style={{transform:CSS.Transform.toString(transform),transition}}><button className="grip" aria-label={`Reorder ${venue(id).name}`} {...attributes} {...listeners}><GripVertical size={16}/></button><span><strong>{venue(id).name}</strong><small>{clock(arrival)} · RM{venue(id).cost}</small></span><button className="icon-button" aria-label={`Remove ${venue(id).name}`} onClick={remove}><X size={15}/></button></div>
+type State = ReturnType<typeof fresh>
+function restore() {
+  try {
+    const saved = JSON.parse(
+      localStorage.getItem(saveKey) || 'null',
+    ) as State | null
+    if (saved) {
+      roundSchema.parse(saved.round)
+      planSchema.parse(saved.p)
+      solve(saved.round, saved.p)
+      return saved
+    }
+  } catch {
+    /* Fall back to a fresh round. */
+  }
+  let runs = 0
+  try {
+    runs =
+      Number(
+        JSON.parse(localStorage.getItem('plan-lah-v1') || 'null')?.state?.runs,
+      ) || 0
+  } catch {}
+  return fresh(generate('Friday Night Run'), runs)
 }
-function App(){
- const s=useRun()
- const {plan,phase}=s
- const [busy,setBusy]=useState(false)
- const [modeOpen,setModeOpen]=useState(false)
- useEffect(()=>{
-  const initial=useRun.getState()
-  if((!import.meta.env.DEV||import.meta.env.VITE_LIVE_AI==='true')&&initial.source==='Mock scenario'&&initial.actions===9&&!initial.plan.stops.length&&initial.phase==='plan') void restart(initial.plan.mode)
- },[])
- const selected=venue(s.selected)
- const schedule=route(plan.stops,plan.start)
- const current=phase==='plan'?s.position:s.event?'lrt':plan.stops[Math.min(s.step,plan.stops.length-1)]||'lrt'
- const active=venue(current)
- const ready=s.scouted.includes(selected.id)
- const cost=schedule.reduce((t,a)=>t+a.location.cost,0)
- const unlocked=Math.min(6,3+s.runs)
- const sensors=useSensors(useSensor(PointerSensor,{activationConstraint:{distance:5}}),useSensor(KeyboardSensor,{coordinateGetter:sortableKeyboardCoordinates}))
- const changePlan=(patch:Partial<Plan>)=>update({plan:{...plan,...patch}})
- const spend=(patch:Partial<Run>)=>update({actions:s.actions-1,momentum:Math.max(0,s.momentum-5),...patch})
- async function restart(mode:Mode){
-  setModeOpen(false)
-  setBusy(true)
-  let friends=import.meta.env.DEV&&s.runs===0?mockFriends:generate()
-  let source=friends===mockFriends?'Mock scenario':'Built-in scenario'
-  try{friends=scenarioSchema.parse(await chaos({action:'scenario',mode}));source='Gemini scenario'}catch{}
-  update({...fresh,plan:{...opening,mode,friends},runs:s.runs,source})
-  setBusy(false)
- }
- async function send(){
-  setBusy(true)
-  let event=fallbackEvent(plan)
-  try{event=eventSchema.parse(await chaos({action:'event',plan}))}catch{}
-  update({phase:'outing',event,absent:assess(plan).flatMap((r,i)=>!r.confirmed&&i!==event.friend?[i]:[])})
-  setBusy(false)
- }
- function useTool(tool:Ability){
-  const patch:Partial<Plan>={}
-  if(tool==='Early Booking')patch.booked=plan.stops.find(id=>id===selected.id)??null
-  if(tool==='Backup Plan')patch.backup=plan.stops.some(id=>id===selected.id)?null:selected.id as Plan['stops'][number]
-  if(tool==='Location Pin')patch.pin=true
-  if(tool==='Split Bill Shield')patch.shield=true
-  spend({plan:{...plan,...patch},used:[...s.used,tool],message:`${tool} used`})
- }
- function resolve(response:'wait'|'ride'|'continue'|'backup'){
-  const event=s.event!
-  const delay=event.type==='delay'&&response==='wait'?Math.max(0,event.minutes-(plan.pin?10:0)):0
-  const newPlan=response==='backup'&&plan.backup?{...plan,stops:[plan.backup],start:Math.max(plan.start,...plan.friends.map(f=>f.start))}:plan
-  const extra=response==='ride'?8:0
-  const results=assess(newPlan,extra,delay)
-  const absent=results.flatMap((r,i)=>!r.confirmed||(i===event.friend&&response==='continue')?[i]:[])
-  update({event:null,plan:newPlan,step:0,delay,extra,absent,momentum:Math.max(0,s.momentum-(response==='backup'?12:0)),message:response==='wait'?(delay?`The group waited ${delay} minutes.`:'The shared location pin helped the group catch up.'):response==='ride'?'The group booked a ride for RM8 each.':response==='backup'?'The group switched to the backup stop.':`${plan.friends[event.friend].name} dropped out.`})
- }
- function advance(){
-  if(s.step+1<plan.stops.length)update({step:s.step+1})
-  else update({phase:'result',runs:s.runs+1})
- }
- const results=assess(plan,s.extra,s.delay)
- const attended=4-s.absent.length
- const avg=Math.round(results.reduce((n,r,i)=>n+(s.absent.includes(i)?0:Math.max(0,r.score-Math.floor((100-s.momentum)/10))),0)/4)
- const grade=attended===4&&avg>=78?'S':attended===4?'A':attended===3?'B':attended===2?'C':attended===1?'D':'F'
- return <MotionConfig reducedMotion="user"><div className="shell">
-  <header className="top"><div className="brand"><span className="logo"><Navigation size={20} fill="currentColor"/></span><div>Plan Lah!<small>THE IMPOSSIBLE HANGOUT</small></div></div><div className="mode-wrap"><button className="outline mode" disabled={busy} onClick={()=>setModeOpen(!modeOpen)}>{plan.mode===birthday?<Gift size={16}/>:<CalendarDays size={16}/>} {plan.mode} <ChevronDown size={14}/></button>{modeOpen&&<div className="dropdown">{(['Friday Night Run',birthday] as Mode[]).map(m=><button key={m} onClick={()=>void restart(m)}>{m}{m===plan.mode?' · New run':''}</button>)}</div>}</div></header>
-  <section className="intro"><div><div className="phase"><i/> {phase==='plan'?'PHASE 01 / PLANNING':phase==='outing'?'PHASE 02 / THE OUTING':'OUTING COMPLETE'}</div><h1>{phase==='plan'?'Make it happen.':phase==='outing'?'Keep them together.':'Did it happen?'}</h1><p>{phase==='plan'?(plan.mode===birthday?`Plan a surprise for ${plan.friends[0].name}. The destination stays out of their invite.`:'Scout the city, build an itinerary and get the group to show up.'):phase==='outing'?'Get the group to the final stop.':'See who made it and how the plan landed.'}</p></div><div className="stats"><span><Zap size={18}/><b>{s.actions}</b> actions</span><span><Users size={18}/><b>{s.momentum}%</b> momentum</span></div></section>
-  <main className="layout">
-   <section className="panel city"><div className="panel-title"><span><Compass size={19}/> City map</span><small>KUALA LUMPUR</small></div>
-    <div className="map">
-      <div className="roads" aria-hidden="true">{[[-10,31,12],[0,56,-18],[-3,79,8],[25,34,74],[53,34,78],[77,36,97],[2,18,3],[7,92,-9]].map(([x,y,a],i)=><i key={i} style={{left:x+'%',top:y+'%',transform:`rotate(${a}deg)`}}/>)}</div>
-      <svg className="map-route" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polyline points={schedule.map(({location})=>`${location.x},${location.y}`).join(' ')} fill="none" stroke="#a5f1c8" strokeWidth="2" strokeDasharray="5 5" vectorEffect="non-scaling-stroke"/></svg>
-      {venues.map((v,i)=>{const Icon=icons[i];return <button key={v.id} aria-pressed={s.selected===v.id} className={`marker ${s.selected===v.id?'selected':''}`} style={{left:v.x+'%',top:v.y+'%',color:v.color}} onClick={()=>update({selected:v.id})}><span><Icon size={22}/></span><strong>{v.name}</strong></button>})}
-      {phase==='plan'?<motion.div className="you" initial={false} animate={{left:active.x+'%',top:active.y+'%'}}><Navigation size={12} fill="currentColor"/></motion.div>:plan.friends.map((f,i)=><motion.div key={f.name} className="you friend-pin" title={f.name} initial={{left:'50%',top:'51%'}} animate={{left:(s.absent.includes(i)?50:active.x+(i-1.5)*5)+'%',top:(s.absent.includes(i)?57+i*4:active.y-13)+'%'}} transition={{duration:.65,delay:i*.07}} style={{background:colors[i]}}>{f.name[0]}</motion.div>)}
+function Row({
+  id,
+  label,
+  remove,
+}: {
+  id: string
+  label: string
+  remove: () => void
+}) {
+  const { attributes, listeners, setNodeRef, transform, transition } =
+    useSortable({ id })
+  return (
+    <div
+      className="slot"
+      ref={setNodeRef}
+      style={{ transform: CSS.Transform.toString(transform), transition }}
+    >
+      <button
+        className="grip"
+        {...attributes}
+        {...listeners}
+        aria-label={'Reorder ' + label}
+      >
+        <GripVertical size={16} />
+      </button>
+      <span>{label}</span>
+      <button aria-label={'Remove ' + label} onClick={remove}>
+        ✕
+      </button>
     </div>
-    <div className="venue-bar"><div><strong>{selected.name}</strong><small>{ready?`RM${selected.cost} · ${selected.duration} min · closes ${clock(selected.closes)}`:`${selected.kind} · Scout to reveal details`}</small>{ready&&<small>{selected.detail}</small>}</div>{phase==='plan'&&(ready?<button className="outline" disabled={busy||plan.stops.length===3||plan.stops.some(id=>id===selected.id)} onClick={()=>changePlan({stops:[...plan.stops,selected.id as Plan['stops'][number]]})}>Add stop</button>:<button className="outline" disabled={busy||!s.actions} onClick={()=>spend({position:selected.id,scouted:[...s.scouted,selected.id]})}><MapPin size={15}/> Scout</button>)}</div>
-   </section>
-   <aside className="panel side">
-    {phase==='plan'?<><div className="panel-title"><span><CalendarDays size={19}/> Your itinerary</span><small>{plan.stops.length} / 3 STOPS</small></div><div className="side-body"><label className="time">Meet at <select value={plan.start} onChange={e=>changePlan({start:Number(e.target.value)})}>{Array.from({length:13},(_,i)=>1020+i*15).map(t=><option key={t} value={t}>{clock(t)}</option>)}</select></label>
-    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={({active,over})=>{if(over&&active.id!==over.id)changePlan({stops:arrayMove(plan.stops,plan.stops.findIndex(id=>id===active.id),plan.stops.findIndex(id=>id===over.id))})}}>
-    <SortableContext items={plan.stops} strategy={verticalListSortingStrategy}>{schedule.map(({location,arrival})=><SortableStop key={location.id} id={location.id} arrival={arrival} remove={()=>changePlan({stops:plan.stops.filter(id=>id!==location.id)})}/>)}</SortableContext></DndContext>
-    {Array.from({length:3-plan.stops.length},(_,i)=><div className="empty" key={i}><span>{String(plan.stops.length+i+1).padStart(2,'0')}</span> Add a scouted venue</div>)}
-    <div className="cost"><span><Wallet size={16}/> Per person</span><strong>RM{cost}</strong></div><button className="primary" disabled={busy||!plan.stops.length} onClick={()=>void send()}>{busy?'Coordinating…':'Send the plan'} <ArrowRight size={17}/></button></div></>:
-    phase==='outing'?<><div className="panel-title"><span><TrainFront size={19}/> Outing live</span><small>{attended} / 4 ATTENDING</small></div><div className="side-body"><h2>{s.event?s.event.type==='delay'?'Transport delay':'Possible cancellation':active.name}</h2>{s.event&&plan.mode===birthday&&<p>{plan.friends[0].name}’s invite only shows the meeting time. The destination is revealed on arrival.</p>}<p aria-live="polite">{s.event?.description||s.message}</p>{!s.event&&<p>{clock(route(plan.stops,plan.start+s.delay)[s.step].arrival)} · Stop {s.step+1} of {plan.stops.length}</p>}{s.event?<div className="responses">{s.event.type==='delay'&&<><button className="outline" onClick={()=>resolve('wait')}>Wait for them</button><button className="outline" onClick={()=>resolve('ride')}>Book a ride · RM8 each</button></>}{plan.backup&&<button className="outline" onClick={()=>resolve('backup')}>Switch to {venue(plan.backup).name}</button>}<button className="primary" onClick={()=>resolve('continue')}>Continue without them <ArrowRight size={16}/></button></div>:<button className="primary" onClick={advance}>{s.step+1<plan.stops.length?'Travel to next stop':'Finish the outing'} <ArrowRight size={16}/></button>}</div></>:
-    <><div className="panel-title"><span><Sparkles size={19}/> Run results</span><small>{attended} / 4 ATTENDED</small></div><div className="side-body"><div className="grade">{grade}</div><h2>{['It Actually Happened','Everyone Came','One Person Missed Out','Changed Venue Three Times','Still Deciding in the Group Chat','Next Time Lah'][['S','A','B','C','D','F'].indexOf(grade)]}</h2><p>{avg}% group satisfaction</p>{s.runs<=3&&<p>Unlocked {abilities[2+s.runs]}</p>}<button className="primary" disabled={busy} onClick={()=>void restart(plan.mode)}>{busy?'Finding friends…':'Play again'} <ArrowRight size={16}/></button></div></>}
-   </aside>
-  </main>
-  <section className="panel friends"><div className="panel-title"><span><Users size={19}/> The group chat</span><small>{s.source.toUpperCase()}</small></div><div className="friend-grid">{plan.friends.map((f,i)=><article key={f.name}><div className="friend-head"><span className="avatar" style={{background:colors[i]}}>{f.name[0]}</span><div><strong>{f.name}</strong><small>{plan.mode===birthday&&i===0?'Birthday guest':f.origin}</small></div></div><div className="friend-info"><span><Wallet size={14}/> RM{f.budget}</span><span><CalendarDays size={14}/> {clock(f.start)}–{clock(f.end)}</span></div><small>{f.diet==='Any'?'No dietary restrictions':f.diet}</small>{s.used.includes('Poll Bomb')&&<small>Likes {venue(f.like).name}</small>}{s.used.includes('Budget Check')&&<small>{f.travel} min away · {f.hidden}</small>}{phase!=='plan'&&<small>{s.absent.includes(i)?'Dropped out':s.event?.friend===i?'Checking in':'Confirmed'}{phase==='result'&&!s.absent.includes(i)?` · ${Math.max(0,results[i].score-Math.floor((100-s.momentum)/10))}% satisfied`:''}</small>}{phase==='result'&&results[i].issues.map(issue=><small key={issue}>{issue}</small>)}</article>)}</div></section>
-  {phase==='plan'&&<section className="panel toolkit"><div className="panel-title"><span><Sparkles size={19}/> Planning toolkit</span><small>{unlocked} / 6 UNLOCKED</small></div><div className="tools">{abilities.map((tool,i)=><button className="outline" title={toolNotes[i]} key={tool} disabled={busy||i>=unlocked||!s.actions||s.used.includes(tool)||(tool==='Early Booking'&&!plan.stops.some(id=>id===selected.id))||(tool==='Backup Plan'&&(!ready||plan.stops.some(id=>id===selected.id)))} onClick={()=>useTool(tool)}>{i>=unlocked?<Lock size={14}/>:<Zap size={14}/>}<span>{tool}<small>{toolNotes[i]}</small></span></button>)}</div><div className="tool-status" aria-live="polite">{s.message}</div></section>}
- </div></MotionConfig>
+  )
 }
-createRoot(document.getElementById('root')!).render(<App/>)
+function List({
+  ids,
+  activity = false,
+  change,
+}: {
+  ids: number[]
+  activity?: boolean
+  change: (ids: number[]) => void
+}) {
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    }),
+  )
+  const keys = ids.map((id, i) => id + '-' + i)
+  return (
+    <DndContext
+      sensors={sensors}
+      collisionDetection={closestCenter}
+      onDragEnd={({ active, over }) => {
+        if (over)
+          change(
+            arrayMove(
+              ids,
+              keys.indexOf(String(active.id)),
+              keys.indexOf(String(over.id)),
+            ),
+          )
+      }}
+    >
+      <SortableContext items={keys} strategy={verticalListSortingStrategy}>
+        {ids.map((id, i) => (
+          <Row
+            key={keys[i]}
+            id={keys[i]}
+            label={activity ? item(id).activity : item(id).name}
+            remove={() => change(ids.filter((_, j) => j !== i))}
+          />
+        ))}
+      </SortableContext>
+    </DndContext>
+  )
+}
+const live =
+  (import.meta.env.PROD || import.meta.env.VITE_LIVE_AI === 'true') &&
+  location.protocol !== 'file:'
+function App() {
+  const [initial] = useState(() => {
+    try {
+      return !localStorage.getItem(saveKey)
+    } catch {
+      return true
+    }
+  })
+  const [s, set] = useState(restore)
+  const [text, type] = useState('')
+  const [busy, wait] = useState(false)
+  const [step, move] = useState(-1)
+  const [sim, simulate] = useState<Plan | null>(null)
+  const [extra, charge] = useState(0)
+  const feed = useRef<HTMLDivElement>(null)
+  const { round: r, p, stage, selected, used } = s
+  const result = stage === 'results'
+  const planning = stage === 'locations'
+  const goal = useMemo(() => solve(r, p), [r, p.shield, p.booking])
+  const score = evaluate(r, p)
+  const ideal = evaluate(r, goal)
+  const host = p.stops.at(-1)
+  const choice = item(selected)
+  const ready = s.scouted.includes(selected)
+  const unlocked = Math.min(6, 3 + s.runs)
+  const update = (patch: Partial<State>) => set((old) => ({ ...old, ...patch }))
+  const edit = (patch: Partial<Plan>) =>
+    update({ p: { ...p, ...patch }, feedback: '' })
+  const fingerprint = JSON.stringify(p)
+  const opening = r.friends.map((f) => f.name).join(', ')
+  useEffect(() => {
+    try {
+      localStorage.setItem(saveKey, JSON.stringify(s))
+    } catch {}
+  }, [s])
+  useEffect(() => {
+    if (feed.current) feed.current.scrollTop = feed.current.scrollHeight
+  }, [s.messages])
+  async function restart(mode: Round['mode']) {
+    wait(true)
+    let next = generate(mode, shuffled(defaults))
+    if (live) {
+      try {
+        const response = await fetch('/.netlify/functions/chaos', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ action: 'scenario', mode }),
+          signal: AbortSignal.timeout(9500),
+        })
+        if (response.ok) {
+          const data = roundSchema.parse(await response.json())
+          solve(data, blank)
+          next = data
+        }
+      } catch {
+        /* Local play remains available. */
+      }
+    }
+    set(fresh(next, s.runs))
+    type('')
+    simulate(null)
+    showIncident(false)
+    wait(false)
+  }
+  const init = useRef(false)
+  useEffect(() => {
+    if (!init.current && initial && live) {
+      void restart(r.mode)
+    }
+    init.current = true
+  }, [])
+  function send() {
+    const question = text.trim()
+    if (!question || s.messages.length >= 8) return
+    const { reply, keys } = answer(r, question)
+    update({
+      messages: [...s.messages, { text: question, reply }],
+      revealed: [...s.revealed, ...keys],
+    })
+    type('')
+  }
+  const notes = [
+    'Show group favourites in the best plan',
+    'Compare this draft with real limits',
+    'Book your final stop or the ideal host for 20 extra session minutes',
+    'Save the best route for the outing',
+    'Highlight the ideal final venue',
+    'Increase each limit by RM8',
+  ]
+  function power(i: number) {
+    const patch: Partial<State> = { used: [...used, i] }
+    const bestHost = goal.stops[1]
+    if (i === 2) patch.p = { ...p, booking: host ?? bestHost }
+    if (i === 5) patch.p = { ...p, shield: true }
+    if (i === 1) {
+      patch.snapshot = fingerprint
+      patch.report =
+        'RM' +
+        score.cost +
+        ' each · Ideal RM' +
+        ideal.cost +
+        ' · ' +
+        score.people
+          .map(
+            (f) =>
+              f.name +
+              ' ' +
+              (score.cost > f.limit
+                ? 'over by RM' + (score.cost - f.limit)
+                : 'fits'),
+          )
+          .join(' · ')
+    }
+    if (i === 3) patch.backup = goal
+    if (i === 4) patch.selected = bestHost
+    if (patch.p) patch.feedback = ''
+    update(patch)
+  }
+  function submit() {
+    if (!score.valid) return
+    if (!s.retry && score.grade !== 'S')
+      update({ retry: true, feedback: hint(r, p) })
+    else update({ stage: 'results', runs: s.runs + 1, feedback: '' })
+  }
+  const route = sim ?? p
+  const sequence = [...route.stops, ...route.acts]
+  const points = r.pool.map((_, i) => ({
+    x: i % 2 ? 72 : 28,
+    y: 18 + Math.floor(i / 2) * 32,
+  }))
+  const point = (id: number) => points[r.pool.indexOf(id)]
+  const pin = goal.stops[1]
+  const session = evaluate(r, route, extra)
+  const [person, choose] = useState('')
+  const affected =
+    score.people.find((f) => f.name === person) ?? score.people[0]
+  async function outing() {
+    const incident = incidentFor(r, p)
+    let name = incident.names[0]
+    if (live) {
+      wait(true)
+      try {
+        const response = await fetch('/.netlify/functions/chaos', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ action: 'event', round: r, plan: p }),
+          signal: AbortSignal.timeout(9500),
+        })
+        if (response.ok) {
+          const data = await response.json()
+          if (incident.names.includes(data.name)) name = data.name
+        }
+      } catch {
+        /* The deterministic incident is already available. */
+      }
+      wait(false)
+    }
+    choose(name)
+    showIncident(true)
+  }
+  const cancellation = score.attendance < 4
+  const [absent, drop] = useState('')
+  const [incident, showIncident] = useState(false)
+  function begin(plan: Plan, fee = 0, without = '') {
+    simulate(plan)
+    charge(fee)
+    drop(without)
+    move(0)
+    showIncident(false)
+  }
+  return (
+    <MotionConfig reducedMotion="user">
+      <div className="shell">
+        <header className="top">
+          <div className="brand">
+            <span className="logo">
+              <Navigation size={20} />
+            </span>
+            Plan Lah!
+          </div>
+          <select
+            aria-label="Mode"
+            className="outline"
+            disabled={busy}
+            value={r.mode}
+            onChange={(e) => void restart(modes.parse(e.target.value))}
+          >
+            {modes.options.map((m) => (
+              <option key={m}>{m}</option>
+            ))}
+          </select>
+        </header>
+        <fieldset disabled={busy}>
+          <section className="intro">
+            <div>
+              <div className="phase">
+                {busy
+                  ? 'Preparing your group…'
+                  : result
+                    ? 'RESULTS'
+                    : planning
+                      ? '01 / LOCATIONS'
+                      : '02 / ACTIVITIES'}
+              </div>
+              <h1>{result ? 'Did it happen?' : 'Make it happen.'}</h1>
+              <p>
+                {r.mode === 'Birthday Mission'
+                  ? 'Plan a surprise for ' + r.friends[0].name + '. '
+                  : ''}
+                Ask the group, pick two different stops or more, then choose an
+                activity at the last one.
+              </p>
+            </div>
+            <button className="outline" onClick={() => void restart(r.mode)}>
+              New round
+            </button>
+          </section>
+          <section className="panel friends">
+            <h2 className="panel-title">Friends Overview</h2>
+            <div className="friend-grid">
+              {r.friends.map((f, i) => (
+                <article key={f.name}>
+                  <div className="friend-head">
+                    <span className="avatar" style={{ background: colors[i] }}>
+                      {f.name[0]}
+                    </span>
+                    <strong>{f.name}</strong>
+                  </div>
+                  {topics.map((k) => (
+                    <small key={k}>
+                      {k.toUpperCase()} ·{' '}
+                      {result || s.revealed.includes(f.name + ':' + k)
+                        ? field(f, k)
+                        : '???'}
+                    </small>
+                  ))}
+                </article>
+              ))}
+            </div>
+          </section>
+          {!result && (
+            <section className="panel chat">
+              <h2 className="panel-title">
+                Group chat <small>{s.messages.length} / 8</small>
+              </h2>
+              <div ref={feed} role="log">
+                <small>
+                  {opening} joined the chat. Ask everyone or mention one name.
+                </small>
+                {s.messages.map((m, i) => (
+                  <div key={i}>
+                    <b>You · {m.text}</b>
+                    <p>{m.reply}</p>
+                  </div>
+                ))}
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  send()
+                }}
+              >
+                <input
+                  aria-label="Message"
+                  placeholder={r.friends[0].name + ', what’s your budget?'}
+                  value={text}
+                  maxLength={140}
+                  disabled={s.messages.length >= 8}
+                  onChange={(e) => type(e.target.value)}
+                />
+                <button
+                  className="outline"
+                  type="submit"
+                  disabled={!text.trim() || s.messages.length >= 8}
+                >
+                  Send
+                </button>
+              </form>
+              <div className="quick">
+                {['Budget?', 'Dietary requirements?', 'Preferred day?'].map(
+                  (q) => (
+                    <button
+                      className="outline"
+                      key={q}
+                      disabled={s.messages.length >= 8}
+                      onClick={() => type(q)}
+                    >
+                      {q}
+                    </button>
+                  ),
+                )}
+              </div>
+            </section>
+          )}
+          <main className="layout">
+            <div>
+              <section className="panel city">
+                <h2 className="panel-title">
+                  City map <small>KUALA LUMPUR</small>
+                </h2>
+                <div className="map">
+                  <svg
+                    className="map-route"
+                    viewBox="0 0 100 100"
+                    preserveAspectRatio="none"
+                  >
+                    <polyline
+                      points={route.stops
+                        .map((i) => point(i).x + ',' + point(i).y)
+                        .join(' ')}
+                      fill="none"
+                      stroke="#a5f1c8"
+                      strokeWidth="2"
+                      strokeDasharray="5 5"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  </svg>
+                  {r.pool.map((id, i) => {
+                    const v = item(id),
+                      Icon = {
+                        Food: Utensils,
+                        Entertainment: Gamepad2,
+                        Beverage: Coffee,
+                        Shopping: ShoppingBag,
+                      }[v.kind]
+                    return (
+                      <button
+                        className={
+                          'marker ' + (id === selected ? 'selected' : '')
+                        }
+                        key={id}
+                        style={{
+                          left: points[i].x + '%',
+                          top: points[i].y + '%',
+                          color: colors[i % 4],
+                        }}
+                        aria-pressed={id === selected}
+                        onClick={() => update({ selected: id })}
+                      >
+                        <span>
+                          <Icon size={20} />
+                        </span>
+                        <strong>
+                          {v.name}
+                          {used.includes(4) && pin === id ? ' ★' : ''}
+                        </strong>
+                      </button>
+                    )
+                  })}
+                  {sim &&
+                    session.people.map(
+                      (f, i) =>
+                        f.name !== absent &&
+                        f.score > 0 && (
+                          <motion.div
+                            key={f.name}
+                            className="you friend-pin"
+                            animate={{
+                              left:
+                                point(sequence[step]).x + (i - 1.5) * 6 + '%',
+                              top: point(sequence[step]).y - 11 + '%',
+                            }}
+                            style={{ background: colors[i] }}
+                          >
+                            {f.name[0]}
+                          </motion.div>
+                        ),
+                    )}
+                </div>
+                <div className="venue-bar">
+                  <div>
+                    <strong>{choice.name}</strong>
+                    <small>
+                      {choice.kind} ·{' '}
+                      {choice.food.join(', ') || 'No food service'}
+                    </small>
+                    {(ready || result) && (
+                      <small>
+                        RM{choice.cost} · {choice.length} min ·{' '}
+                        {choice.activity} +RM{choice.fee}
+                      </small>
+                    )}
+                  </div>
+                  {planning &&
+                    (ready ? (
+                      <button
+                        className="outline"
+                        onClick={() =>
+                          edit({ stops: [...p.stops, selected], acts: [] })
+                        }
+                      >
+                        Add stop
+                      </button>
+                    ) : (
+                      <button
+                        className="outline"
+                        onClick={() =>
+                          update({ scouted: [...s.scouted, selected] })
+                        }
+                      >
+                        Scout
+                      </button>
+                    ))}
+                </div>
+              </section>
+              {!planning && !result && (
+                <section className="panel toolkit">
+                  <h2 className="panel-title">
+                    Activities at {item(host!).name}
+                  </h2>
+                  {r.activities.map((id) => (
+                    <button
+                      key={id}
+                      className="slot"
+                      disabled={host !== id}
+                      onClick={() => edit({ acts: [...p.acts, id] })}
+                    >
+                      {item(id).activity} · RM{item(id).fee} · {item(id).play}{' '}
+                      min <small>{item(id).name}</small>
+                    </button>
+                  ))}
+                </section>
+              )}
+              {!result && (
+                <section className="panel toolkit">
+                  <h2 className="panel-title">
+                    Planning Toolkit{' '}
+                    <small>{unlocked - used.length} USES LEFT</small>
+                  </h2>
+                  <div className="tools">
+                    {tools.map((name, i) => (
+                      <button
+                        className="outline"
+                        key={name}
+                        title={notes[i]}
+                        disabled={used.includes(i) || i >= unlocked}
+                        onClick={() => power(i)}
+                      >
+                        <span>
+                          {name} ·{' '}
+                          {i >= unlocked
+                            ? 'Locked'
+                            : used.includes(i)
+                              ? 'Used'
+                              : '1 use'}
+                          <small>{notes[i]}</small>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="tool-status" aria-live="polite">
+                    {used.includes(0) && (
+                      <p>
+                        Group favourites ·{' '}
+                        {goal.stops.map((i) => item(i).name).join(', ')}
+                      </p>
+                    )}
+                    {s.report && (
+                      <p>
+                        {s.snapshot !== fingerprint ? 'Stale · ' : ''}
+                        {s.report}
+                      </p>
+                    )}
+                    {p.booking !== null && (
+                      <p>
+                        Booked {item(p.booking).name} ·{' '}
+                        {p.booking === host
+                          ? '20 extra session minutes'
+                          : 'inactive until last stop'}{' '}
+                        · Ideal host {item(pin).name}
+                      </p>
+                    )}
+                    {s.backup && <p>Saved · {describe(r, s.backup)}</p>}
+                    {used.includes(4) && (
+                      <p>
+                        ★ {item(pin).name} · {item(pin).activity}
+                      </p>
+                    )}
+                    {p.shield && (
+                      <p>RM8 extra per friend · ideal RM{ideal.cost} each</p>
+                    )}
+                  </div>
+                </section>
+              )}
+            </div>
+            <aside className="panel side">
+              <h2 className="panel-title">
+                {result ? 'Run results' : 'Your itinerary'}
+              </h2>
+              <div className="side-body">
+                {result ? (
+                  <>
+                    <div className="grade">{score.grade}</div>
+                    <h3>
+                      {
+                        (
+                          {
+                            S: 'It Actually Happened',
+                            A: 'Solid Plan',
+                            B: 'Close Enough',
+                            C: 'Needs Work',
+                            D: 'Barely Made It',
+                            F: 'Next Time Lah',
+                          } as Record<string, string>
+                        )[score.grade]
+                      }
+                    </h3>
+                    <p>
+                      {score.attendance}/4 attending · {score.average}%
+                      satisfaction
+                    </p>
+                    {s.runs <= 3 && <p>Unlocked {tools[2 + s.runs]}</p>}
+                    <p>{describe(r, p)}</p>
+                  </>
+                ) : (
+                  <>
+                    <label className="time">
+                      Date
+                      <select
+                        value={p.day}
+                        onChange={(e) => edit({ day: Number(e.target.value) })}
+                      >
+                        {r.dates.map((d, i) => (
+                          <option key={d} value={i}>
+                            {d}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {planning ? (
+                      <List
+                        ids={p.stops}
+                        change={(stops) => edit({ stops, acts: [] })}
+                      />
+                    ) : (
+                      <>
+                        <p>{p.stops.map((i) => item(i).name).join(' → ')}</p>
+                        <List
+                          ids={p.acts}
+                          activity
+                          change={(acts) => edit({ acts })}
+                        />
+                        <button
+                          className="outline"
+                          onClick={() => update({ stage: 'locations' })}
+                        >
+                          Edit locations
+                        </button>
+                      </>
+                    )}
+                    {!p.stops.length && (
+                      <div className="empty">
+                        Scout a map pin to add your first stop.
+                      </div>
+                    )}
+                  </>
+                )}
+                <div className="cost">
+                  Per person <strong>RM{score.cost}</strong>
+                </div>
+                <p>
+                  Session · {score.length} / {score.cap} min
+                </p>
+                {!result ? (
+                  <>
+                    <div role="status">
+                      {s.retry && <p>One retry left. {s.feedback}</p>}
+                    </div>
+                    {planning ? (
+                      <button
+                        className="primary"
+                        disabled={new Set(p.stops).size < 2}
+                        onClick={() => update({ stage: 'activities' })}
+                      >
+                        Choose activities
+                      </button>
+                    ) : (
+                      <button
+                        className="primary"
+                        disabled={!score.valid}
+                        onClick={submit}
+                      >
+                        {s.retry ? 'Submit final plan' : 'Send the plan'}
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {score.people.map((f) => (
+                      <p key={f.name}>
+                        <strong>
+                          {f.name} · {f.score}%
+                        </strong>
+                        <small>
+                          {f.issues.join(' · ') ||
+                            '82 base · ' +
+                              f.bonuses
+                                .map((b) => b.label + ' +' + b.points)
+                                .join(' · ') +
+                              ' (max 100)'}
+                        </small>
+                      </p>
+                    ))}
+                    <h2>Ideal Route</h2>
+                    <p>
+                      {r.dates[goal.day]} · {ideal.average}% · RM{ideal.cost} ·{' '}
+                      {ideal.length} min
+                    </p>
+                    {goal.stops.map((id, i) => (
+                      <button
+                        key={id}
+                        className="slot"
+                        onClick={() => update({ selected: id })}
+                      >
+                        {i + 1}. {item(id).name} · {item(id).length} min
+                      </button>
+                    ))}
+                    <p>
+                      Finish with {item(pin).activity} · {item(pin).play} min
+                    </p>
+                    {!sim && !incident && (
+                      <button className="primary" onClick={() => void outing()}>
+                        Try the outing
+                      </button>
+                    )}
+                    {incident && (
+                      <div className="responses">
+                        <p>
+                          {affected.name}
+                          {cancellation
+                            ? ' may cancel. ' + affected.issues.join(', ')
+                            : ' needs help covering a shared expense.'}
+                        </p>
+                        <button className="outline" onClick={() => begin(p)}>
+                          Keep the plan
+                        </button>
+                        {!cancellation && (
+                          <button
+                            className="outline"
+                            onClick={() => begin(p, 8)}
+                          >
+                            Cover RM8 each
+                          </button>
+                        )}
+                        {s.backup && (
+                          <button
+                            className="outline"
+                            onClick={() =>
+                              begin({
+                                ...s.backup!,
+                                shield: p.shield,
+                                booking: p.booking,
+                              })
+                            }
+                          >
+                            Use backup
+                          </button>
+                        )}
+                        <button
+                          className="outline"
+                          onClick={() => begin(p, 0, affected.name)}
+                        >
+                          Continue without {affected.name}
+                        </button>
+                      </div>
+                    )}
+                    {sim && (
+                      <>
+                        <p>
+                          Outing ·{' '}
+                          {step < sim.stops.length
+                            ? item(sequence[step]).name
+                            : item(sequence[step]).activity}{' '}
+                          ·{' '}
+                          {
+                            session.people.filter(
+                              (f) => f.score && f.name !== absent,
+                            ).length
+                          }{' '}
+                          attending · RM{session.cost}
+                        </p>
+                        <button
+                          className="primary"
+                          onClick={() =>
+                            step + 1 === sequence.length
+                              ? simulate(null)
+                              : move(step + 1)
+                          }
+                        >
+                          {step + 1 === sequence.length
+                            ? 'Finish outing'
+                            : 'Next step'}
+                        </button>
+                      </>
+                    )}
+                    <button
+                      className="primary"
+                      onClick={() => void restart(r.mode)}
+                    >
+                      Play again
+                    </button>
+                  </>
+                )}
+              </div>
+            </aside>
+          </main>
+        </fieldset>
+      </div>
+    </MotionConfig>
+  )
+}
+createRoot(document.getElementById('root')!).render(<App />)

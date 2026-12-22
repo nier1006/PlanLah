@@ -1,64 +1,318 @@
-import {z} from 'zod'
+import { z } from 'zod'
 import mock from './mock.json'
-export const modes = z.enum(['Friday Night Run','Birthday Mission'])
-export type Mode = z.infer<typeof modes>
-export const venues = [
- {id:'mamak',name:'Mamak Corner',kind:'Food',cost:9,duration:35,diets:['Vegan','Vegetarian','Halal'],x:24,y:70,color:'#ffbe61',detail:'Flexible seating and a cheap bite.',closes:1380},
- {id:'mall',name:'Mall District',kind:'Shopping',cost:19,duration:35,diets:['Vegan','Vegetarian','Halal'],x:73,y:28,color:'#78bbff',detail:'Easy food options, busy pickup lane.',closes:1320},
- {id:'karaoke',name:'Karaoke Tower',kind:'Music',cost:22,duration:50,diets:[],x:40,y:25,color:'#c4a6ff',detail:'A private room. The last slot ends at 9:15 PM.',closes:1275},
- {id:'games',name:'Board-Game Café',kind:'Games',cost:15,duration:45,diets:['Vegetarian'],x:77,y:70,color:'#ff9fb9',detail:'Great for a long chat over a short game.',closes:1320},
- {id:'lrt',name:'LRT Interchange',kind:'Transport',cost:3,duration:20,diets:[],x:50,y:51,color:'#72e4cd',detail:'A central transfer with connections across town.',closes:1380},
- {id:'park',name:'Park District',kind:'Outdoors',cost:0,duration:25,diets:[],x:18,y:30,color:'#a6df76',detail:'A free stop with room for a birthday surprise.',closes:1200},
+
+export const modes = z.enum(['Friday Night Run', 'Birthday Mission'])
+export const days = ['Friday', 'Saturday', 'Sunday'] as const
+export const diets = ['Any', 'Vegan', 'Vegetarian', 'Halal'] as const
+type Category = 'Entertainment' | 'Food' | 'Beverage' | 'Shopping'
+export type Item = {
+  name: string
+  kind: Category
+  cost: number
+  length: number
+  food: string[]
+  activity: string
+  fee: number
+  play: number
+}
+const all = diets.slice(1)
+function place(
+  kind: Category,
+  name: string,
+  cost: number,
+  length: number,
+  activity: string,
+  fee: number,
+  play: number,
+  food: string[] = [],
+): Item {
+  return { name, kind, cost, length, activity, fee, play, food }
+}
+// Each venue has a signature activity with an explicit host.
+export const catalog = [
+  place('Food', 'Mamak Corner', 7, 35, 'Roti tasting', 3, 15, all),
+  place('Food', 'Rice Kitchen', 9, 30, 'Rice bowl workshop', 6, 25, all),
+  place('Food', 'Noodle House', 12, 35, 'Dumpling class', 9, 30, ['Halal']),
+  place('Food', 'Garden Bistro', 10, 35, 'Salad workshop', 5, 20, all),
+  place('Food', 'Pizza Studio', 15, 40, 'Pizza making', 12, 35, ['Vegetarian']),
+  place('Beverage', 'Tea Garden', 5, 25, 'Tea blending', 4, 20, all),
+  place('Beverage', 'Kopi Club', 6, 25, 'Coffee cupping', 5, 20, all),
+  place('Beverage', 'Cocoa Café', 8, 25, 'Latte art', 7, 20, [
+    'Vegetarian',
+    'Halal',
+  ]),
+  place('Beverage', 'Juice Bar', 5, 20, 'Smoothie lab', 4, 20, all),
+  place('Beverage', 'Matcha Loft', 7, 25, 'Matcha whisking', 5, 20, all),
+  place('Shopping', 'Mall District', 0, 25, 'Window shopping challenge', 0, 20),
+  place('Shopping', 'Book Arcade', 0, 25, 'Book swap', 0, 20),
+  place('Shopping', 'Art Market', 0, 30, 'Postcard design', 4, 20),
+  place('Shopping', 'Craft Bazaar', 0, 25, 'Bead workshop', 6, 25),
+  place('Shopping', 'Vinyl Shop', 0, 25, 'Record listening', 0, 20),
+  place('Entertainment', 'Karaoke Tower', 18, 40, 'Duet contest', 2, 20),
+  place('Entertainment', 'Game Lounge', 8, 35, 'Board game tournament', 4, 35),
+  place('Entertainment', 'Arcade Hall', 10, 30, 'Dance challenge', 3, 20),
+  place('Entertainment', 'Art Gallery', 0, 30, 'Sketch circle', 0, 20),
+  place('Entertainment', 'Bowling Club', 12, 35, 'Team bowling', 8, 30),
 ]
-export const venueIds = z.enum(['mamak','mall','karaoke','games','lrt','park'])
-export const friendSchema = z.object({name:z.string().min(1).max(28),budget:z.number().int().min(15).max(100),start:z.number().int().min(960).max(1110),end:z.number().int().min(1230).max(1439),diet:z.enum(['Any','Vegan','Vegetarian','Halal']),like:venueIds,hidden:z.string().min(1).max(120),origin:z.string().min(1).max(35),travel:z.number().int().min(5).max(60)})
-export const scenarioSchema=z.array(friendSchema).length(4).refine(f=>new Set(f.map(p=>p.name.toLowerCase())).size===4)
-export type Friend=z.infer<typeof friendSchema>
-export const planSchema=z.object({mode:modes,friends:scenarioSchema,stops:z.array(venueIds).min(1).max(3),start:z.number().int().min(1020).max(1200),backup:venueIds.nullable(),booked:venueIds.nullable(),pin:z.boolean(),shield:z.boolean()}).refine(p=>new Set(p.stops).size===p.stops.length)
-export type Plan=z.infer<typeof planSchema>
-export const eventSchema=z.object({type:z.enum(['delay','cancellation']),friend:z.number().int().min(0).max(3),description:z.string().min(1).max(200),minutes:z.number().int().min(10).max(35)})
-export type Event=z.infer<typeof eventSchema>
-export const abilities=['Poll Bomb','Budget Check','Early Booking','Backup Plan','Location Pin','Split Bill Shield'] as const
-export type Ability=typeof abilities[number]
-export const venue=(id:string)=>venues.find(v=>v.id===id)!
-export const clock=(m:number)=>`${Math.floor(m/60)%12||12}:${String(m%60).padStart(2,'0')} ${m>=720?'PM':'AM'}`
-export function route(stops:Plan['stops'],start:number){
- let time=start
- return stops.map((id,i)=>{
-  const location=venue(id)
-  if(i) {
-   const previous=venue(stops[i-1])
-   time+=5+Math.round(Math.hypot(location.x-previous.x,location.y-previous.y)/5)
+export const profile = z.object({
+  name: z
+    .string()
+    .regex(/^[A-Za-z]{2,16}$/)
+    .refine(
+      (n) =>
+        !/^(everyone|friend|group|you|budget|day|diet|date|guys|what|who|any|free|when|your)$/i.test(
+          n,
+        ),
+    ),
+  budget: z.number().int().min(15).max(100),
+  diet: z.enum(diets),
+  buffer: z.number().int().min(0).max(5),
+})
+export const profiles = z
+  .array(profile)
+  .length(4)
+  .refine((a) => new Set(a.map((f) => f.name.toLowerCase())).size === 4)
+export const defaults = profiles.parse(mock)
+export type Friend = z.infer<typeof profile> & {
+  preferred: number
+  blocked: number
+  like: number
+}
+export type Round = {
+  friends: Friend[]
+  pool: number[]
+  activities: number[]
+  dates: string[]
+  mode: z.infer<typeof modes>
+}
+export type Plan = {
+  day: number
+  stops: number[]
+  acts: number[]
+  shield: boolean
+  booking: number | null
+}
+export const blank: Plan = {
+  day: 0,
+  stops: [],
+  acts: [],
+  shield: false,
+  booking: null,
+}
+export const tools = [
+  'Poll Bomb',
+  'Budget Check',
+  'Early Booking',
+  'Backup Plan',
+  'Location Pin',
+  'Split Bill Shield',
+]
+export const item = (id: number) => catalog[id]
+const idSchema = z
+  .number()
+  .int()
+  .min(0)
+  .max(catalog.length - 1)
+const daySchema = z.number().int().min(0).max(2)
+const poolSchema = z
+  .array(idSchema)
+  .length(6)
+  .refine((ids) => new Set(ids).size === 6)
+export const roundSchema = z
+  .object({
+    friends: z
+      .array(
+        profile.extend({
+          preferred: daySchema,
+          blocked: daySchema,
+          like: idSchema,
+        }),
+      )
+      .length(4),
+    dates: z.array(z.string().min(1)).length(3),
+    pool: poolSchema,
+    activities: poolSchema,
+    mode: modes,
+  })
+  .refine(
+    (r) =>
+      profiles.safeParse(r.friends).success &&
+      r.friends.every(
+        (f) => r.pool.includes(f.like) && f.blocked !== f.preferred,
+      ) &&
+      r.activities.every((i) => r.pool.includes(i)),
+  )
+export const planSchema = z.object({
+  day: daySchema,
+  stops: z.array(idSchema),
+  acts: z.array(idSchema),
+  shield: z.boolean(),
+  booking: idSchema.nullable(),
+})
+export function shuffled<T>(values: T[]) {
+  const a = values.slice()
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[a[i], a[j]] = [a[j], a[i]]
   }
-  const arrival=time
-  time+=location.duration
-  return {location,arrival,end:time}
- })
+  return a
 }
-export function generate():Friend[]{
- const names=['Nadia','Irfan','Chloe','Wei','Sofia','Amir','Ravi','Hana'].sort(()=>Math.random()-.5)
- return scenarioSchema.parse(mock.map((p,i)=>({...p,name:names[i],budget:p.budget+Math.floor(Math.random()*9)-4,travel:p.travel+Math.floor(Math.random()*11)-5,like:venues[Math.floor(Math.random()*venues.length)].id})))
+export function generate(mode: Round['mode'], people = defaults): Round {
+  const group = profiles.parse(people)
+  const ids = catalog.map((_, i) => i)
+  // Reserve a free browsing stop and an inclusive café/meal with an affordable workshop.
+  const pick = (a: number[]) => shuffled(a)[0]
+  const first = pick([10, 11, 12, 13, 14, 18])
+  const host = pick([0, 1, 3, 5, 6, 8, 9])
+  const pool = shuffled([
+    first,
+    host,
+    ...shuffled(ids.filter((i) => i !== first && i !== host)).slice(0, 4),
+  ])
+  const shared = pick([0, 1, 2])
+  const friends = group.map((f, i) => {
+    const blocked = (shared + 1 + (i % 2)) % 3
+    return {
+      ...f,
+      blocked,
+      preferred: i < 2 ? shared : 3 - shared - blocked,
+      like: i % 2 ? host : first,
+    }
+  })
+  const dates = days.map((day, i) => {
+    const d = new Date()
+    d.setDate(d.getDate() + ((5 - d.getDay() + 7) % 7) + i)
+    return (
+      day +
+      ' ' +
+      d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+    )
+  })
+  const round = { friends, pool, activities: shuffled(pool), dates, mode }
+  solve(round, blank)
+  return round
 }
-export const mockFriends=scenarioSchema.parse(mock)
-export function assess(plan:Plan,extra=0,delay=0){
- const schedule=route(plan.stops,plan.start+delay)
- const cost=schedule.reduce((sum,s)=>sum+s.location.cost,extra)
- const finish=schedule.at(-1)?.end??plan.start
- return plan.friends.map(f=>{
-  const issues:string[]=[]
-  if(cost>f.budget+(plan.shield?8:0)) issues.push(`RM${cost} exceeds their RM${f.budget} budget`)
-  if(plan.start+delay<f.start||finish>f.end) issues.push('the itinerary conflicts with their availability')
-  if(schedule.some(s=>s.end>s.location.closes+(plan.booked===s.location.id?20:0))) issues.push('a venue closes before the activity ends')
-  const meals=schedule.filter(s=>['Food','Shopping','Games'].includes(s.location.kind))
-  if(f.diet!=='Any'&&meals.length&&!meals.some(s=>s.location.diets.includes(f.diet))) issues.push(`no ${f.diet.toLowerCase()} food option`)
-  const score=Math.max(5,Math.min(100,73+(plan.stops.includes(f.like)?17:0)+(plan.mode==='Birthday Mission'&&plan.stops.length>1?5:0)-issues.length*19-delay))
-  return {name:f.name,issues,confirmed:!issues.some(i=>i.includes('budget')||i.includes('availability')),score}
- })
+export function evaluate(r: Round, p: Plan, extra = 0) {
+  const { stops, acts, day } = p
+  const host = stops.at(-1)
+  const valid =
+    days[day] !== undefined &&
+    new Set(stops).size >= 2 &&
+    stops.every((id) => r.pool.includes(id)) &&
+    acts.length > 0 &&
+    acts.every((id) => id === host && r.activities.includes(id))
+  const cost =
+    stops.reduce((n, id) => n + item(id).cost, extra) +
+    acts.reduce((n, id) => n + item(id).fee, 0)
+  const length =
+    stops.reduce((n, id) => n + item(id).length, 0) +
+    acts.reduce((n, id) => n + item(id).play, 0)
+  const cap = p.booking === host && host !== undefined ? 170 : 150
+  const people = r.friends.map((f) => {
+    const limit = f.budget + f.buffer + (p.shield ? 8 : 0)
+    const issues: string[] = []
+    if (!valid)
+      issues.push(
+        'Choose two distinct locations and an activity hosted at the last stop',
+      )
+    if (day === f.blocked) issues.push('Unavailable on ' + days[day])
+    if (cost > limit) issues.push('Over budget by RM' + (cost - limit))
+    if (length > cap) issues.push('Session exceeds ' + cap + ' min')
+    const mismatch = stops
+      .map(item)
+      .find(
+        (v) => v.food.length && !v.food.includes(f.diet) && f.diet !== 'Any',
+      )
+    if (mismatch) issues.push(mismatch.name + ' has no ' + f.diet + ' option')
+    const bonuses = [
+      { label: 'Favourite stop', points: stops.includes(f.like) ? 12 : 0 },
+      { label: 'Preferred day', points: day === f.preferred ? 4 : 0 },
+      { label: 'Within stated budget', points: cost <= f.budget ? 3 : 0 },
+      { label: 'Hosted activity', points: valid ? 3 : 0 },
+      {
+        label: 'Birthday surprise',
+        points: r.mode === 'Birthday Mission' ? 5 : 0,
+      },
+    ].filter((b) => b.points)
+    return {
+      ...f,
+      limit,
+      issues,
+      bonuses,
+      score: issues.length
+        ? 0
+        : Math.min(100, 82 + bonuses.reduce((n, b) => n + b.points, 0)),
+    }
+  })
+  const attendance = people.filter((f) => !f.issues.length).length
+  const average = people.reduce((n, f) => n + f.score, 0) / 4
+  const grade =
+    attendance === 4 ? (average >= 90 ? 'S' : 'A') : 'FDCB'[attendance]
+  return { people, attendance, average, grade, cost, length, cap, valid }
 }
-export function fallbackEvent(plan:Plan):Event{
- const results=assess(plan)
- const vulnerable=results.findIndex(r=>!r.confirmed)
- if(vulnerable>=0)return {type:'cancellation',friend:vulnerable,minutes:15,description:`${plan.friends[vulnerable].name} is about to pull out because ${results[vulnerable].issues[0]}.`}
- const friend=plan.friends.reduce((far,f,i)=>f.travel>plan.friends[far].travel?i:far,0)
- return {type:'delay',friend,minutes:plan.pin?10:20,description:`${plan.friends[friend].name} is stuck on the way from ${plan.friends[friend].origin}. The next train is delayed.`}
+export function solve(r: Round, p: Plan) {
+  let best: Plan | undefined
+  let price = Infinity
+  for (const day of [0, 1, 2])
+    for (const first of r.pool)
+      for (const host of r.activities) {
+        if (first === host) continue
+        const candidate = { ...p, day, stops: [first, host], acts: [host] }
+        const result = evaluate(r, candidate)
+        if (result.valid && result.average === 100 && result.cost < price) {
+          best = candidate
+          price = result.cost
+        }
+      }
+  if (!best) throw Error('No perfect route')
+  return best
+}
+export function describe(r: Round, p: Plan) {
+  return [
+    r.dates[p.day],
+    ...p.stops.map((i) => item(i).name),
+    ...p.acts.map((i) => item(i).activity),
+  ].join(' → ')
+}
+export function hint(r: Round, p: Plan) {
+  const goal = solve(r, p)
+  const result = evaluate(r, p)
+  const conflict = result.people.find((f) => f.issues.length)
+  if (conflict) {
+    const issue = conflict.issues[0]
+    const advice = issue.startsWith('Unavailable')
+      ? 'Try ' + r.dates[goal.day]
+      : issue.startsWith('Over')
+        ? 'Aim for RM' + evaluate(r, goal).cost + ' per person'
+        : issue.startsWith('Session')
+          ? 'Try a ' + evaluate(r, goal).length + ' min session'
+          : 'Try ' +
+            item(goal.stops[1]).name +
+            ' with ' +
+            item(goal.acts[0]).activity
+    return conflict.name + ' · ' + issue + '. ' + advice + '.'
+  }
+  const missing = goal.stops.find((id) => !p.stops.includes(id))
+  return missing !== undefined
+    ? 'Include the group favourite ' + item(missing).name
+    : 'Try ' +
+        item(goal.acts[0]).activity +
+        ' at ' +
+        item(goal.stops[1]).name +
+        ' on ' +
+        r.dates[goal.day]
+}
+
+export function incidentFor(r: Round, p: Plan) {
+  const score = evaluate(r, p)
+  const atRisk = score.people.filter((f) => f.issues.length)
+  const candidates = atRisk.length
+    ? atRisk
+    : score.people.filter(
+        (f) => f.limit === Math.min(...score.people.map((g) => g.limit)),
+      )
+  return {
+    type: atRisk.length ? 'cancellation' : 'expense',
+    names: candidates.map((f) => f.name),
+  }
 }

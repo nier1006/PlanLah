@@ -1,6 +1,26 @@
 [
- {"name":"Aina","budget":40,"start":1050,"end":1320,"diet":"Vegan","like":"karaoke","hidden":"wants time to talk","origin":"Bangsar","travel":25},
- {"name":"Jason","budget":55,"start":1080,"end":1380,"diet":"Any","like":"games","hidden":"often runs late after work","origin":"Cheras","travel":35},
- {"name":"Mei","budget":25,"start":1020,"end":1260,"diet":"Vegetarian","like":"park","hidden":"will quietly leave if over budget","origin":"Sentul","travel":20},
- {"name":"Farid","budget":45,"start":1080,"end":1350,"diet":"Halal","like":"mamak","hidden":"needs a flexible start","origin":"Gombak","travel":30}
+  {
+    "name": "Aina",
+    "budget": 40,
+    "buffer": 2,
+    "diet": "Vegan"
+  },
+  {
+    "name": "Jason",
+    "budget": 55,
+    "buffer": 4,
+    "diet": "Any"
+  },
+  {
+    "name": "Mei",
+    "budget": 25,
+    "buffer": 3,
+    "diet": "Vegetarian"
+  },
+  {
+    "name": "Farid",
+    "budget": 45,
+    "buffer": 1,
+    "diet": "Halal"
+  }
 ]
