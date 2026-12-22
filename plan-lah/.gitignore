@@ -8,10 +8,7 @@ dist/
 .netlify/
 
 # Environment variables and secrets
-.env
-.env.local
-.env.*
-!.env.example
+.env*
 
 # Logs
 *.log
