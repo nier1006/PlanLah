@@ -16,8 +16,9 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { MotionConfig, motion } from 'framer-motion'
+import { MotionConfig } from 'framer-motion'
 import {
+  Lock,
   Navigation,
   Coffee,
   ShoppingBag,
@@ -27,7 +28,6 @@ import {
 } from 'lucide-react'
 import {
   rules,
-  incidentFor,
   blank,
   defaults,
   describe,
@@ -52,6 +52,7 @@ const saveKey = 'plan-lah-v3'
 const colors = ['#ffba75', '#aac1ff', '#f4a6d0', '#9fe3bd']
 function fresh(round: Round, runs = 0) {
   return {
+    pricingVersion: 2,
     round,
     runs,
     p: blank,
@@ -74,6 +75,8 @@ function restore() {
     const saved = JSON.parse(
       localStorage.getItem(saveKey) || 'null',
     ) as State | null
+    if (saved && saved.pricingVersion !== 2)
+      return fresh(generate(modes.parse(saved.round.mode)), saved.runs)
     if (saved) {
       saved.messages = saved.messages.filter((m) => m.reply)
       roundSchema.parse(saved.round)
@@ -183,14 +186,11 @@ function App() {
   const [s, set] = useState(restore)
   const [text, type] = useState('')
   const [busy, wait] = useState(false)
-  const [step, move] = useState(-1)
-  const [sim, simulate] = useState<Plan | null>(null)
-  const [extra, charge] = useState(0)
   const feed = useRef<HTMLDivElement>(null)
   const { round: r, p, stage, selected, used } = s
   const result = stage === 'results'
   const planning = stage === 'locations'
-  const goal = useMemo(() => solve(r, p), [r, p.shield, p.booking])
+  const goal = useMemo(() => solve(r, p), [r, p.booking])
   const score = evaluate(r, p)
   const ideal = evaluate(r, goal)
   const host = p.stops.at(-1)
@@ -233,8 +233,6 @@ function App() {
     expand(false)
     set(fresh(next, s.runs))
     type('')
-    simulate(null)
-    showIncident(false)
     wait(false)
   }
   const init = useRef(false)
@@ -291,17 +289,16 @@ function App() {
   }
   const notes = [
     'Reveal group favourites included in the ideal route.',
-    'Check this draft against every budget including headroom and Shield. Editing makes this report stale.',
+    'Check this draft against each stated budget. Editing makes this report stale.',
     'Book your final stop or the ideal host for 20 extra session minutes',
-    'Save the best route for the outing',
+    'Save the best route to restore during planning',
     'Highlight the ideal final venue',
-    'Increase each limit by RM8',
+    'Track the lowest stated budget and flag overspending as you edit',
   ]
   function power(i: number) {
     const patch: Partial<State> = { used: [...used, i] }
     const bestHost = goal.stops[1]
     if (i === 2) patch.p = { ...p, booking: host ?? bestHost }
-    if (i === 5) patch.p = { ...p, shield: true }
     if (i === 1) {
       patch.snapshot = fingerprint
       patch.report =
@@ -332,54 +329,15 @@ function App() {
       update({ retry: true, feedback: hint(r, p) })
     else update({ stage: 'results', runs: s.runs + 1, feedback: '' })
   }
-  const route = sim ?? p
-  const sequence = [...route.stops, ...route.acts]
   const points = r.pool.map((_, i) => ({
     x: i % 2 ? 72 : 28,
     y: 18 + Math.floor(i / 2) * 32,
   }))
   const point = (id: number) => points[r.pool.indexOf(id)]
   const pin = goal.stops[1]
-  const session = evaluate(r, route, extra)
-  const [person, choose] = useState('')
-  const affected =
-    score.people.find((f) => f.name === person) ?? score.people[0]
-  async function outing() {
-    const incident = incidentFor(r, p)
-    let name = incident.names[0]
-    if (live) {
-      wait(true)
-      try {
-        const response = await fetch('/.netlify/functions/chaos', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ action: 'event', round: r, plan: p }),
-          signal: AbortSignal.timeout(9500),
-        })
-        if (response.ok) {
-          const data = await response.json()
-          if (incident.names.includes(data.name)) name = data.name
-        }
-      } catch {
-        /* The deterministic incident is already available. */
-      }
-      wait(false)
-    }
-    choose(name)
-    showIncident(true)
-  }
-  const cancellation = score.attendance < 4
-  const [absent, drop] = useState('')
-  const [incident, showIncident] = useState(false)
-  function begin(plan: Plan, fee = 0, without = '') {
-    simulate(plan)
-    charge(fee)
-    drop(without)
-    move(0)
-    showIncident(false)
-  }
-  const showGoal = result && score.grade !== 'S' && !sim
-  const path = showGoal ? goal.stops : route.stops
+  const lowest = Math.min(...r.friends.map((f) => f.budget))
+  const showGoal = result && score.grade !== 'S'
+  const path = showGoal ? goal.stops : p.stops
   return (
     <MotionConfig reducedMotion="user">
       <div className="shell">
@@ -454,9 +412,7 @@ function App() {
               <p>
                 <b>Attendance</b> Pick 2+ distinct stops and a final-stop
                 activity. Avoid blocked days and incompatible food. Stay within{' '}
-                {score.cap} min and each budget plus private headroom
-                {p.shield ? ' and RM' + rules.shield + ' Shield' : ''}. A
-                conflict scores zero.
+                {score.cap} min and each stated budget. A conflict scores zero.
               </p>
               <p>
                 <b>Score</b> {rules.base} base · Favourite +{rules.favourite} ·
@@ -465,8 +421,7 @@ function App() {
                 {r.mode === 'Birthday Mission'
                   ? ' · Birthday +' + rules.birthday
                   : ''}
-                . Priority is a clue with no extra points. Scores cap at 100. S
-                requires all four and a {rules.threshold}% average.
+                . Priority is a clue with no extra points. Scores cap at 100.
               </p>
             </div>
           </section>
@@ -512,24 +467,6 @@ function App() {
                       Send
                     </button>
                   </form>
-                  <div className="quick">
-                    {[
-                      'Budget?',
-                      'Dietary requirements?',
-                      'Preferred day?',
-                      'Favourite place?',
-                      'Hidden priority?',
-                    ].map((q) => (
-                      <button
-                        className="outline"
-                        key={q}
-                        disabled={s.messages.length >= 8}
-                        onClick={() => type(q)}
-                      >
-                        {q}
-                      </button>
-                    ))}
-                  </div>
                 </>
               )}
             </section>
@@ -540,25 +477,38 @@ function App() {
                     City map <small>KUALA LUMPUR</small>
                   </h2>
                   <div className="map">
-                    {(!result || sim || showGoal) && (
-                      <svg
-                        aria-label={showGoal ? 'Ideal path' : 'Your route'}
-                        className={showGoal ? 'map-route ideal' : 'map-route'}
-                        viewBox="0 0 100 100"
-                        preserveAspectRatio="none"
-                      >
-                        <polyline
-                          points={path
-                            .map((i) => point(i).x + ',' + point(i).y)
-                            .join(' ')}
-                          fill="none"
-                          stroke="#a5f1c8"
-                          strokeWidth="2"
-                          strokeDasharray="5 5"
-                          vectorEffect="non-scaling-stroke"
-                        />
-                      </svg>
+                    {result && !showGoal && (
+                      <div className="congrats">Congrats!</div>
                     )}
+                    <svg
+                      aria-label={
+                        showGoal
+                          ? 'Ideal path'
+                          : result
+                            ? 'Winning route'
+                            : 'Your route'
+                      }
+                      className={
+                        showGoal
+                          ? 'map-route ideal'
+                          : result
+                            ? 'map-route winner'
+                            : 'map-route'
+                      }
+                      viewBox="0 0 100 100"
+                      preserveAspectRatio="none"
+                    >
+                      <polyline
+                        points={path
+                          .map((i) => point(i).x + ',' + point(i).y)
+                          .join(' ')}
+                        fill="none"
+                        stroke="#a5f1c8"
+                        strokeWidth="2"
+                        strokeDasharray="5 5"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    </svg>
                     {r.pool.map((id, i) => {
                       const v = item(id),
                         Icon = {
@@ -570,7 +520,12 @@ function App() {
                       return (
                         <button
                           className={
-                            'marker ' + (id === selected ? 'selected' : '')
+                            'marker ' +
+                            (result && !showGoal && path.includes(id)
+                              ? 'winning'
+                              : id === selected
+                                ? 'selected'
+                                : '')
                           }
                           key={id}
                           style={{
@@ -585,8 +540,12 @@ function App() {
                             <Icon size={20} />
                           </span>
                           <strong>
-                            {showGoal && path.includes(id)
-                              ? path.indexOf(id) + 1 + '. '
+                            {result && path.includes(id)
+                              ? path
+                                  .flatMap((stop, n) =>
+                                    stop === id ? [n + 1] : [],
+                                  )
+                                  .join('/') + '. '
                               : ''}
                             {v.name}
                             {!result && used.includes(4) && pin === id
@@ -596,25 +555,6 @@ function App() {
                         </button>
                       )
                     })}
-                    {sim &&
-                      session.people.map(
-                        (f, i) =>
-                          f.name !== absent &&
-                          f.score > 0 && (
-                            <motion.div
-                              key={f.name}
-                              className="you friend-pin"
-                              animate={{
-                                left:
-                                  point(sequence[step]).x + (i - 1.5) * 6 + '%',
-                                top: point(sequence[step]).y - 11 + '%',
-                              }}
-                              style={{ background: colors[i] }}
-                            >
-                              {f.name[0]}
-                            </motion.div>
-                          ),
-                      )}
                   </div>
                   {showGoal && (
                     <div className="pathnote">
@@ -836,84 +776,6 @@ function App() {
                             </small>
                           </p>
                         ))}
-                      {!sim && !incident && (
-                        <button
-                          className="primary"
-                          onClick={() => void outing()}
-                        >
-                          Try the outing
-                        </button>
-                      )}
-                      {incident && (
-                        <div className="responses">
-                          <p>
-                            {affected.name}
-                            {cancellation
-                              ? ' may cancel. ' + affected.issues.join(', ')
-                              : ' needs help covering a shared expense.'}
-                          </p>
-                          <button className="outline" onClick={() => begin(p)}>
-                            Keep the plan
-                          </button>
-                          {!cancellation && (
-                            <button
-                              className="outline"
-                              onClick={() => begin(p, 8)}
-                            >
-                              Cover RM8 each
-                            </button>
-                          )}
-                          {s.backup && (
-                            <button
-                              className="outline"
-                              onClick={() =>
-                                begin({
-                                  ...s.backup!,
-                                  shield: p.shield,
-                                  booking: p.booking,
-                                })
-                              }
-                            >
-                              Use backup
-                            </button>
-                          )}
-                          <button
-                            className="outline"
-                            onClick={() => begin(p, 0, affected.name)}
-                          >
-                            Continue without {affected.name}
-                          </button>
-                        </div>
-                      )}
-                      {sim && (
-                        <>
-                          <p>
-                            Outing ·{' '}
-                            {step < sim.stops.length
-                              ? item(sequence[step]).name
-                              : item(sequence[step]).activity}{' '}
-                            ·{' '}
-                            {
-                              session.people.filter(
-                                (f) => f.score && f.name !== absent,
-                              ).length
-                            }{' '}
-                            attending · RM{session.cost}
-                          </p>
-                          <button
-                            className="primary"
-                            onClick={() =>
-                              step + 1 === sequence.length
-                                ? simulate(null)
-                                : move(step + 1)
-                            }
-                          >
-                            {step + 1 === sequence.length
-                              ? 'Finish outing'
-                              : 'Next step'}
-                          </button>
-                        </>
-                      )}
                       <button
                         className="primary"
                         onClick={() => void restart(r.mode)}
@@ -943,11 +805,13 @@ function App() {
                         >
                           {name}
                           <b>
-                            {i >= unlocked
-                              ? 'Locked'
-                              : used.includes(i)
-                                ? '0'
-                                : '1'}
+                            {i >= unlocked ? (
+                              <Lock size={13} aria-label="Locked" />
+                            ) : used.includes(i) ? (
+                              '0'
+                            ) : (
+                              '1'
+                            )}
                           </b>
                         </button>
                         <span role="tooltip" id={'tip' + i}>
@@ -978,14 +842,36 @@ function App() {
                         · Ideal host {item(pin).name}
                       </p>
                     )}
-                    {s.backup && <p>Saved · {describe(r, s.backup)}</p>}
+                    {s.backup && (
+                      <p>
+                        Saved · {describe(r, s.backup)}{' '}
+                        <button
+                          className="outline"
+                          onClick={() =>
+                            update({
+                              p: { ...s.backup!, booking: p.booking },
+                              selected: s.backup!.stops[1],
+                              stage: 'activities',
+                              feedback: '',
+                            })
+                          }
+                        >
+                          Restore plan
+                        </button>
+                      </p>
+                    )}
                     {used.includes(4) && (
                       <p>
                         ★ {item(pin).name} · {item(pin).activity}
                       </p>
                     )}
-                    {p.shield && (
-                      <p>RM8 extra per friend · ideal RM{ideal.cost} each</p>
+                    {used.includes(5) && (
+                      <p>
+                        Group limit · RM{lowest} each ·{' '}
+                        {score.cost > lowest
+                          ? 'Over by RM' + (score.cost - lowest)
+                          : 'Within budget'}
+                      </p>
                     )}
                   </div>
                 </section>

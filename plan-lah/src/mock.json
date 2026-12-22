@@ -1,26 +1,22 @@
 [
   {
     "name": "Aina",
-    "budget": 40,
-    "buffer": 2,
-    "diet": "Vegan"
+    "diet": "Vegan",
+    "budget": 60
   },
   {
     "name": "Jason",
-    "budget": 55,
-    "buffer": 4,
-    "diet": "Any"
+    "diet": "Any",
+    "budget": 75
   },
   {
     "name": "Mei",
-    "budget": 25,
-    "buffer": 3,
-    "diet": "Vegetarian"
+    "diet": "Vegetarian",
+    "budget": 50
   },
   {
     "name": "Farid",
-    "budget": 45,
-    "buffer": 1,
-    "diet": "Halal"
+    "diet": "Halal",
+    "budget": 65
   }
 ]

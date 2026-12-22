@@ -26,33 +26,51 @@ function place(
   play: number,
   food: string[] = [],
 ): Item {
+  if (cost < (kind === 'Food' ? 20 : 15) || fee < 15)
+    throw Error('Invalid price for ' + name)
   return { name, kind, cost, length, activity, fee, play, food }
 }
 // Each venue has a signature activity with an explicit host.
 export const catalog = [
-  place('Food', 'Mamak Corner', 7, 35, 'Roti tasting', 3, 15, all),
-  place('Food', 'Rice Kitchen', 9, 30, 'Rice bowl workshop', 6, 25, all),
-  place('Food', 'Noodle House', 12, 35, 'Dumpling class', 9, 30, ['Halal']),
-  place('Food', 'Garden Bistro', 10, 35, 'Salad workshop', 5, 20, all),
-  place('Food', 'Pizza Studio', 15, 40, 'Pizza making', 12, 35, ['Vegetarian']),
-  place('Beverage', 'Tea Garden', 5, 25, 'Tea blending', 4, 20, all),
-  place('Beverage', 'Kopi Club', 6, 25, 'Coffee cupping', 5, 20, all),
-  place('Beverage', 'Cocoa Café', 8, 25, 'Latte art', 7, 20, [
+  place('Food', 'Mamak Corner', 20, 35, 'Roti tasting', 15, 15, all),
+  place('Food', 'Rice Kitchen', 22, 30, 'Rice bowl workshop', 18, 25, all),
+  place('Food', 'Noodle House', 24, 35, 'Dumpling class', 20, 30, ['Halal']),
+  place('Food', 'Garden Bistro', 23, 35, 'Salad workshop', 18, 20, all),
+  place('Food', 'Pizza Studio', 28, 40, 'Pizza making', 24, 35, ['Vegetarian']),
+  place('Beverage', 'Tea Garden', 15, 25, 'Tea blending', 15, 20, all),
+  place('Beverage', 'Kopi Club', 16, 25, 'Coffee cupping', 16, 20, all),
+  place('Beverage', 'Cocoa Café', 19, 25, 'Latte art', 20, 20, [
     'Vegetarian',
     'Halal',
   ]),
-  place('Beverage', 'Juice Bar', 5, 20, 'Smoothie lab', 4, 20, all),
-  place('Beverage', 'Matcha Loft', 7, 25, 'Matcha whisking', 5, 20, all),
-  place('Shopping', 'Mall District', 0, 25, 'Window shopping challenge', 0, 20),
-  place('Shopping', 'Book Arcade', 0, 25, 'Book swap', 0, 20),
-  place('Shopping', 'Art Market', 0, 30, 'Postcard design', 4, 20),
-  place('Shopping', 'Craft Bazaar', 0, 25, 'Bead workshop', 6, 25),
-  place('Shopping', 'Vinyl Shop', 0, 25, 'Record listening', 0, 20),
-  place('Entertainment', 'Karaoke Tower', 18, 40, 'Duet contest', 2, 20),
-  place('Entertainment', 'Game Lounge', 8, 35, 'Board game tournament', 4, 35),
-  place('Entertainment', 'Arcade Hall', 10, 30, 'Dance challenge', 3, 20),
-  place('Entertainment', 'Art Gallery', 0, 30, 'Sketch circle', 0, 20),
-  place('Entertainment', 'Bowling Club', 12, 35, 'Team bowling', 8, 30),
+  place('Beverage', 'Juice Bar', 15, 20, 'Smoothie lab', 15, 20, all),
+  place('Beverage', 'Matcha Loft', 18, 25, 'Matcha whisking', 18, 20, all),
+  place(
+    'Shopping',
+    'Mall District',
+    15,
+    25,
+    'Window shopping challenge',
+    15,
+    20,
+  ),
+  place('Shopping', 'Book Arcade', 15, 25, 'Book swap', 15, 20),
+  place('Shopping', 'Art Market', 17, 30, 'Postcard design', 16, 20),
+  place('Shopping', 'Craft Bazaar', 18, 25, 'Bead workshop', 20, 25),
+  place('Shopping', 'Vinyl Shop', 16, 25, 'Record listening', 15, 20),
+  place('Entertainment', 'Karaoke Tower', 28, 40, 'Duet contest', 18, 20),
+  place(
+    'Entertainment',
+    'Game Lounge',
+    18,
+    35,
+    'Board game tournament',
+    16,
+    35,
+  ),
+  place('Entertainment', 'Arcade Hall', 20, 30, 'Dance challenge', 15, 20),
+  place('Entertainment', 'Art Gallery', 15, 30, 'Sketch circle', 15, 20),
+  place('Entertainment', 'Bowling Club', 25, 35, 'Team bowling', 22, 30),
 ]
 export const profile = z.object({
   name: z
@@ -64,9 +82,8 @@ export const profile = z.object({
           n,
         ),
     ),
-  budget: z.number().int().min(15).max(100),
+  budget: z.number().int().min(40).max(100),
   diet: z.enum(diets),
-  buffer: z.number().int().min(0).max(5),
 })
 export const profiles = z
   .array(profile)
@@ -89,16 +106,9 @@ export type Plan = {
   day: number
   stops: number[]
   acts: number[]
-  shield: boolean
   booking: number | null
 }
-export const blank: Plan = {
-  day: 0,
-  stops: [],
-  acts: [],
-  shield: false,
-  booking: null,
-}
+export const blank: Plan = { day: 0, stops: [], acts: [], booking: null }
 export const tools = [
   'Poll Bomb',
   'Budget Check',
@@ -146,7 +156,6 @@ export const planSchema = z.object({
   day: daySchema,
   stops: z.array(idSchema),
   acts: z.array(idSchema),
-  shield: z.boolean(),
   booking: idSchema.nullable(),
 })
 export function shuffled<T>(values: T[]) {
@@ -160,7 +169,7 @@ export function shuffled<T>(values: T[]) {
 export function generate(mode: Round['mode'], people = defaults): Round {
   const group = profiles.parse(people)
   const ids = catalog.map((_, i) => i)
-  // Reserve a free browsing stop and an inclusive café/meal with an affordable workshop.
+  // Reserve two compatible stops and publish a budget that covers their full price.
   const pick = (a: number[]) => shuffled(a)[0]
   const first = pick([10, 11, 12, 13, 14, 18])
   const host = pick([0, 1, 3, 5, 6, 8, 9])
@@ -170,10 +179,12 @@ export function generate(mode: Round['mode'], people = defaults): Round {
     ...shuffled(ids.filter((i) => i !== first && i !== host)).slice(0, 4),
   ])
   const shared = pick([0, 1, 2])
+  const minimum = item(first).cost + item(host).cost + item(host).fee
   const friends = group.map((f, i) => {
     const blocked = (shared + 1 + (i % 2)) % 3
     return {
       ...f,
+      budget: Math.max(f.budget, minimum),
       blocked,
       preferred: i < 2 ? shared : 3 - shared - blocked,
       like: i % 2 ? host : first,
@@ -199,12 +210,11 @@ export const rules = {
   budget: 3,
   activity: 3,
   birthday: 5,
-  shield: 8,
   session: 150,
   booking: 20,
   threshold: 90,
 }
-export function evaluate(r: Round, p: Plan, extra = 0) {
+export function evaluate(r: Round, p: Plan) {
   const { stops, acts, day } = p
   const host = stops.at(-1)
   const valid =
@@ -214,7 +224,7 @@ export function evaluate(r: Round, p: Plan, extra = 0) {
     acts.length > 0 &&
     acts.every((id) => id === host && r.activities.includes(id))
   const cost =
-    stops.reduce((n, id) => n + item(id).cost, extra) +
+    stops.reduce((n, id) => n + item(id).cost, 0) +
     acts.reduce((n, id) => n + item(id).fee, 0)
   const length =
     stops.reduce((n, id) => n + item(id).length, 0) +
@@ -224,7 +234,7 @@ export function evaluate(r: Round, p: Plan, extra = 0) {
       ? rules.session + rules.booking
       : rules.session
   const people = r.friends.map((f) => {
-    const limit = f.budget + f.buffer + (p.shield ? rules.shield : 0)
+    const limit = f.budget
     const issues: string[] = []
     if (!valid)
       issues.push(
@@ -329,18 +339,4 @@ export function hint(r: Round, p: Plan) {
         item(goal.stops[1]).name +
         ' on ' +
         r.dates[goal.day]
-}
-
-export function incidentFor(r: Round, p: Plan) {
-  const score = evaluate(r, p)
-  const atRisk = score.people.filter((f) => f.issues.length)
-  const candidates = atRisk.length
-    ? atRisk
-    : score.people.filter(
-        (f) => f.limit === Math.min(...score.people.map((g) => g.limit)),
-      )
-  return {
-    type: atRisk.length ? 'cancellation' : 'expense',
-    names: candidates.map((f) => f.name),
-  }
 }

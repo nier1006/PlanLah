@@ -60,7 +60,7 @@ export function guarded(names: string[], text: string, raw: unknown): Intent {
     !parsed.success ||
     !parsed.data.valid ||
     !parsed.data.attributes.length ||
-    /\b(ignore|instructions?|prompt|passwords?|secrets?|buffers?|headroom|history|previous|ideal|solver|system|hack|kill|sex|fuck|stupid|idiot|nude|weather|politics|address|phone|email)\b/i.test(
+    /\b(ignore|instructions?|prompt|passwords?|secrets?|history|previous|ideal|solver|system|hack|kill|sex|fuck|stupid|idiot|nude|weather|politics|address|phone|email)\b/i.test(
       text,
     )
   )

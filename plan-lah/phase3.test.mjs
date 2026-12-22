@@ -28,11 +28,21 @@ try {
       ['Food', 'Beverage', 'Shopping', 'Entertainment'].includes(v.kind),
     ),
   )
+  for (const v of catalog) {
+    assert(v.cost >= (v.kind === 'Food' ? 20 : 15))
+    assert(v.fee >= 15)
+  }
+  assert.throws(() =>
+    generate(
+      'Friday Night Run',
+      defaults.map((f) => ({ ...f, budget: 39 })),
+    ),
+  )
   const seen = new Set()
   for (let i = 0; i < 1500; i++) {
     const r = generate(
       i % 2 ? 'Birthday Mission' : 'Friday Night Run',
-      defaults.map((f) => ({ ...f, budget: 15, buffer: 0 })),
+      defaults.map((f) => ({ ...f, budget: 40 })),
     )
     roundSchema.parse(r)
     for (const id of r.pool) seen.add(id)
@@ -40,7 +50,11 @@ try {
       s = evaluate(r, p)
     assert.equal(s.average, 100, describe(r, p))
     assert.equal(s.attendance, 4)
-    assert(s.cost <= 15 && s.length <= s.cap)
+    assert(
+      s.cost >= 45 &&
+        r.friends.every((f) => f.budget >= s.cost) &&
+        s.length <= s.cap,
+    )
     assert(
       new Set(p.stops).size >= 2 &&
         p.acts.length &&
@@ -61,14 +75,20 @@ try {
   assert.equal(answer(r, 'diet and secrets?').reply, 'No valid answer')
   const f = {
     ...r,
-    friends: r.friends.map((friend) => ({ ...friend, budget: 15, buffer: 2 })),
+    friends: r.friends.map((friend) => ({ ...friend, budget: 48 })),
     pool: [2, 5, 10, 11, 16, 17],
     activities: [2, 5, 10, 11, 16, 17],
   }
   const draft = { ...p, stops: [16, 5], acts: [5] }
   assert.equal(evaluate(f, draft).attendance, 4)
-  assert.equal(evaluate(f, draft, 8).attendance, 0)
-  assert.equal(evaluate(f, { ...draft, shield: true }, 8).attendance, 4)
+  assert.equal(evaluate(f, draft).cost, 48)
+  assert.equal(
+    evaluate(
+      { ...f, friends: f.friends.map((a) => ({ ...a, budget: 47 })) },
+      draft,
+    ).attendance,
+    0,
+  )
   assert(
     evaluate(f, { ...draft, stops: [2, 5] }).people[0].issues.some((issue) =>
       issue.includes('Vegan'),
@@ -84,11 +104,6 @@ try {
   delete process.env.GEMINI_API_KEY
   roundSchema.parse(
     await (await call({ action: 'scenario', mode: r.mode })).json(),
-  )
-  assert.equal((await call({ action: 'event', round: r, plan: p })).status, 200)
-  assert.equal(
-    (await call({ action: 'event', round: r, plan: blank })).status,
-    400,
   )
   const chat = async (text) =>
     (
