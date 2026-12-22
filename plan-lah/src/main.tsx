@@ -26,6 +26,7 @@ import {
   GripVertical,
 } from 'lucide-react'
 import {
+  rules,
   incidentFor,
   blank,
   defaults,
@@ -43,11 +44,11 @@ import {
   type Plan,
   type Round,
 } from './game'
-import { answer, field, type Topic } from './chat'
+import { answer, field, topics, labels, intentSchema } from './chat'
 import './style.css'
 
 const saveKey = 'plan-lah-v3'
-const topics: Topic[] = ['budget', 'diet', 'day']
+
 const colors = ['#ffba75', '#aac1ff', '#f4a6d0', '#9fe3bd']
 function fresh(round: Round, runs = 0) {
   return {
@@ -74,6 +75,7 @@ function restore() {
       localStorage.getItem(saveKey) || 'null',
     ) as State | null
     if (saved) {
+      saved.messages = saved.messages.filter((m) => m.reply)
       roundSchema.parse(saved.round)
       planSchema.parse(saved.p)
       solve(saved.round, saved.p)
@@ -228,6 +230,7 @@ function App() {
         /* Local play remains available. */
       }
     }
+    expand(false)
     set(fresh(next, s.runs))
     type('')
     simulate(null)
@@ -241,19 +244,54 @@ function App() {
     }
     init.current = true
   }, [])
-  function send() {
+  const [pending, setPending] = useState(false)
+  const [details, expand] = useState(false)
+  async function send() {
     const question = text.trim()
-    if (!question || s.messages.length >= 8) return
-    const { reply, keys } = answer(r, question)
-    update({
-      messages: [...s.messages, { text: question, reply }],
-      revealed: [...s.revealed, ...keys],
-    })
+    if (pending || !question || s.messages.length >= 8) return
+    const index = s.messages.length
     type('')
+    setPending(true)
+    update({ messages: [...s.messages, { text: question, reply: '' }] })
+    let result = answer(r, question)
+    if (live) {
+      try {
+        const response = await fetch('/.netlify/functions/chaos', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            action: 'chat',
+            text: question,
+            names: r.friends.map((f) => f.name),
+          }),
+          signal: AbortSignal.timeout(5500),
+        })
+        if (response.ok)
+          result = answer(
+            r,
+            question,
+            intentSchema.parse(await response.json()),
+          )
+      } catch {
+        /* Keep the local answer on timeout or malformed data. */
+      }
+    }
+    set((old) =>
+      old.round !== r
+        ? old
+        : {
+            ...old,
+            messages: old.messages.map((m, i) =>
+              i === index ? { ...m, reply: result.reply } : m,
+            ),
+            revealed: [...new Set([...old.revealed, ...result.keys])],
+          },
+    )
+    setPending(false)
   }
   const notes = [
-    'Show group favourites in the best plan',
-    'Compare this draft with real limits',
+    'Reveal group favourites included in the ideal route.',
+    'Check this draft against every budget including headroom and Shield. Editing makes this report stale.',
     'Book your final stop or the ideal host for 20 extra session minutes',
     'Save the best route for the outing',
     'Highlight the ideal final venue',
@@ -340,6 +378,8 @@ function App() {
     move(0)
     showIncident(false)
   }
+  const showGoal = result && score.grade !== 'S' && !sim
+  const path = showGoal ? goal.stops : route.stops
   return (
     <MotionConfig reducedMotion="user">
       <div className="shell">
@@ -348,7 +388,18 @@ function App() {
             <span className="logo">
               <Navigation size={20} />
             </span>
-            Plan Lah!
+            <div>
+              Plan Lah!<small>The Impossible Hangout</small>
+            </div>
+          </div>
+          <div className="phase">
+            {busy
+              ? 'Preparing…'
+              : result
+                ? 'RESULTS'
+                : planning
+                  ? '01 / LOCATIONS'
+                  : '02 / ACTIVITIES'}
           </div>
           <select
             aria-label="Mode"
@@ -361,34 +412,24 @@ function App() {
               <option key={m}>{m}</option>
             ))}
           </select>
+          <button
+            className="outline"
+            disabled={busy}
+            onClick={() => void restart(r.mode)}
+          >
+            New round
+          </button>
         </header>
         <fieldset disabled={busy}>
-          <section className="intro">
-            <div>
-              <div className="phase">
-                {busy
-                  ? 'Preparing your group…'
-                  : result
-                    ? 'RESULTS'
-                    : planning
-                      ? '01 / LOCATIONS'
-                      : '02 / ACTIVITIES'}
-              </div>
-              <h1>{result ? 'Did it happen?' : 'Make it happen.'}</h1>
-              <p>
-                {r.mode === 'Birthday Mission'
-                  ? 'Plan a surprise for ' + r.friends[0].name + '. '
-                  : ''}
-                Ask the group, pick two different stops or more, then choose an
-                activity at the last one.
-              </p>
-            </div>
-            <button className="outline" onClick={() => void restart(r.mode)}>
-              New round
-            </button>
-          </section>
           <section className="panel friends">
-            <h2 className="panel-title">Friends Overview</h2>
+            <h2 className="panel-title">
+              Friends Overview{' '}
+              <small>
+                {r.mode === 'Birthday Mission'
+                  ? 'Surprise for ' + r.friends[0].name
+                  : 'Ask the group to reveal preferences'}
+              </small>
+            </h2>
             <div className="friend-grid">
               {r.friends.map((f, i) => (
                 <article key={f.name}>
@@ -400,7 +441,7 @@ function App() {
                   </div>
                   {topics.map((k) => (
                     <small key={k}>
-                      {k.toUpperCase()} ·{' '}
+                      <b>{labels[k]}</b> ·{' '}
                       {result || s.revealed.includes(f.name + ':' + k)
                         ? field(f, k)
                         : '???'}
@@ -409,8 +450,27 @@ function App() {
                 </article>
               ))}
             </div>
+            <div className="legend">
+              <p>
+                <b>Attendance</b> Pick 2+ distinct stops and a final-stop
+                activity. Avoid blocked days and incompatible food. Stay within{' '}
+                {score.cap} min and each budget plus private headroom
+                {p.shield ? ' and RM' + rules.shield + ' Shield' : ''}. A
+                conflict scores zero.
+              </p>
+              <p>
+                <b>Score</b> {rules.base} base · Favourite +{rules.favourite} ·
+                Preferred day +{rules.preferred} · Within stated budget +
+                {rules.budget} · Activity +{rules.activity}
+                {r.mode === 'Birthday Mission'
+                  ? ' · Birthday +' + rules.birthday
+                  : ''}
+                . Priority is a clue with no extra points. Scores cap at 100. S
+                requires all four and a {rules.threshold}% average.
+              </p>
+            </div>
           </section>
-          {!result && (
+          <main className="workspace">
             <section className="panel chat">
               <h2 className="panel-title">
                 Group chat <small>{s.messages.length} / 8</small>
@@ -422,177 +482,448 @@ function App() {
                 {s.messages.map((m, i) => (
                   <div key={i}>
                     <b>You · {m.text}</b>
-                    <p>{m.reply}</p>
+                    <p>{m.reply || 'Typing…'}</p>
                   </div>
                 ))}
               </div>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  send()
-                }}
-              >
-                <input
-                  aria-label="Message"
-                  placeholder={r.friends[0].name + ', what’s your budget?'}
-                  value={text}
-                  maxLength={140}
-                  disabled={s.messages.length >= 8}
-                  onChange={(e) => type(e.target.value)}
-                />
-                <button
-                  className="outline"
-                  type="submit"
-                  disabled={!text.trim() || s.messages.length >= 8}
-                >
-                  Send
-                </button>
-              </form>
-              <div className="quick">
-                {['Budget?', 'Dietary requirements?', 'Preferred day?'].map(
-                  (q) => (
+              {!result && (
+                <>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      send()
+                    }}
+                  >
+                    <input
+                      aria-label="Message"
+                      placeholder={r.friends[0].name + ', what’s your budget?'}
+                      value={text}
+                      maxLength={140}
+                      disabled={s.messages.length >= 8}
+                      onChange={(e) => type(e.target.value)}
+                    />
                     <button
                       className="outline"
-                      key={q}
-                      disabled={s.messages.length >= 8}
-                      onClick={() => type(q)}
+                      type="submit"
+                      disabled={
+                        pending || !text.trim() || s.messages.length >= 8
+                      }
                     >
-                      {q}
+                      Send
                     </button>
-                  ),
-                )}
-              </div>
-            </section>
-          )}
-          <main className="layout">
-            <div>
-              <section className="panel city">
-                <h2 className="panel-title">
-                  City map <small>KUALA LUMPUR</small>
-                </h2>
-                <div className="map">
-                  <svg
-                    className="map-route"
-                    viewBox="0 0 100 100"
-                    preserveAspectRatio="none"
-                  >
-                    <polyline
-                      points={route.stops
-                        .map((i) => point(i).x + ',' + point(i).y)
-                        .join(' ')}
-                      fill="none"
-                      stroke="#a5f1c8"
-                      strokeWidth="2"
-                      strokeDasharray="5 5"
-                      vectorEffect="non-scaling-stroke"
-                    />
-                  </svg>
-                  {r.pool.map((id, i) => {
-                    const v = item(id),
-                      Icon = {
-                        Food: Utensils,
-                        Entertainment: Gamepad2,
-                        Beverage: Coffee,
-                        Shopping: ShoppingBag,
-                      }[v.kind]
-                    return (
-                      <button
-                        className={
-                          'marker ' + (id === selected ? 'selected' : '')
-                        }
-                        key={id}
-                        style={{
-                          left: points[i].x + '%',
-                          top: points[i].y + '%',
-                          color: colors[i % 4],
-                        }}
-                        aria-pressed={id === selected}
-                        onClick={() => update({ selected: id })}
-                      >
-                        <span>
-                          <Icon size={20} />
-                        </span>
-                        <strong>
-                          {v.name}
-                          {used.includes(4) && pin === id ? ' ★' : ''}
-                        </strong>
-                      </button>
-                    )
-                  })}
-                  {sim &&
-                    session.people.map(
-                      (f, i) =>
-                        f.name !== absent &&
-                        f.score > 0 && (
-                          <motion.div
-                            key={f.name}
-                            className="you friend-pin"
-                            animate={{
-                              left:
-                                point(sequence[step]).x + (i - 1.5) * 6 + '%',
-                              top: point(sequence[step]).y - 11 + '%',
-                            }}
-                            style={{ background: colors[i] }}
-                          >
-                            {f.name[0]}
-                          </motion.div>
-                        ),
-                    )}
-                </div>
-                <div className="venue-bar">
-                  <div>
-                    <strong>{choice.name}</strong>
-                    <small>
-                      {choice.kind} ·{' '}
-                      {choice.food.join(', ') || 'No food service'}
-                    </small>
-                    {(ready || result) && (
-                      <small>
-                        RM{choice.cost} · {choice.length} min ·{' '}
-                        {choice.activity} +RM{choice.fee}
-                      </small>
-                    )}
-                  </div>
-                  {planning &&
-                    (ready ? (
+                  </form>
+                  <div className="quick">
+                    {[
+                      'Budget?',
+                      'Dietary requirements?',
+                      'Preferred day?',
+                      'Favourite place?',
+                      'Hidden priority?',
+                    ].map((q) => (
                       <button
                         className="outline"
-                        onClick={() =>
-                          edit({ stops: [...p.stops, selected], acts: [] })
-                        }
+                        key={q}
+                        disabled={s.messages.length >= 8}
+                        onClick={() => type(q)}
                       >
-                        Add stop
-                      </button>
-                    ) : (
-                      <button
-                        className="outline"
-                        onClick={() =>
-                          update({ scouted: [...s.scouted, selected] })
-                        }
-                      >
-                        Scout
+                        {q}
                       </button>
                     ))}
-                </div>
-              </section>
-              {!planning && !result && (
-                <section className="panel toolkit">
+                  </div>
+                </>
+              )}
+            </section>
+            <div>
+              {(planning || result) && (
+                <section className="panel city">
                   <h2 className="panel-title">
-                    Activities at {item(host!).name}
+                    City map <small>KUALA LUMPUR</small>
                   </h2>
-                  {r.activities.map((id) => (
-                    <button
-                      key={id}
-                      className="slot"
-                      disabled={host !== id}
-                      onClick={() => edit({ acts: [...p.acts, id] })}
-                    >
-                      {item(id).activity} · RM{item(id).fee} · {item(id).play}{' '}
-                      min <small>{item(id).name}</small>
-                    </button>
-                  ))}
+                  <div className="map">
+                    {(!result || sim || showGoal) && (
+                      <svg
+                        aria-label={showGoal ? 'Ideal path' : 'Your route'}
+                        className={showGoal ? 'map-route ideal' : 'map-route'}
+                        viewBox="0 0 100 100"
+                        preserveAspectRatio="none"
+                      >
+                        <polyline
+                          points={path
+                            .map((i) => point(i).x + ',' + point(i).y)
+                            .join(' ')}
+                          fill="none"
+                          stroke="#a5f1c8"
+                          strokeWidth="2"
+                          strokeDasharray="5 5"
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      </svg>
+                    )}
+                    {r.pool.map((id, i) => {
+                      const v = item(id),
+                        Icon = {
+                          Food: Utensils,
+                          Entertainment: Gamepad2,
+                          Beverage: Coffee,
+                          Shopping: ShoppingBag,
+                        }[v.kind]
+                      return (
+                        <button
+                          className={
+                            'marker ' + (id === selected ? 'selected' : '')
+                          }
+                          key={id}
+                          style={{
+                            left: points[i].x + '%',
+                            top: points[i].y + '%',
+                            color: colors[i % 4],
+                          }}
+                          aria-pressed={id === selected}
+                          onClick={() => update({ selected: id })}
+                        >
+                          <span>
+                            <Icon size={20} />
+                          </span>
+                          <strong>
+                            {showGoal && path.includes(id)
+                              ? path.indexOf(id) + 1 + '. '
+                              : ''}
+                            {v.name}
+                            {!result && used.includes(4) && pin === id
+                              ? ' ★'
+                              : ''}
+                          </strong>
+                        </button>
+                      )
+                    })}
+                    {sim &&
+                      session.people.map(
+                        (f, i) =>
+                          f.name !== absent &&
+                          f.score > 0 && (
+                            <motion.div
+                              key={f.name}
+                              className="you friend-pin"
+                              animate={{
+                                left:
+                                  point(sequence[step]).x + (i - 1.5) * 6 + '%',
+                                top: point(sequence[step]).y - 11 + '%',
+                              }}
+                              style={{ background: colors[i] }}
+                            >
+                              {f.name[0]}
+                            </motion.div>
+                          ),
+                      )}
+                  </div>
+                  {showGoal && (
+                    <div className="pathnote">
+                      Ideal path · {r.dates[goal.day]} · RM{ideal.cost} · Finish
+                      with {item(pin).activity}
+                    </div>
+                  )}
+                  <div className="venue-bar">
+                    <div>
+                      <strong>{choice.name}</strong>
+                      <small>
+                        {choice.kind} ·{' '}
+                        {choice.food.join(', ') || 'No food service'}
+                      </small>
+                      {(ready || result) && (
+                        <small>
+                          RM{choice.cost} · {choice.length} min ·{' '}
+                          {choice.activity} +RM{choice.fee}
+                        </small>
+                      )}
+                    </div>
+                    {planning &&
+                      (ready ? (
+                        <button
+                          className="outline"
+                          onClick={() =>
+                            edit({ stops: [...p.stops, selected], acts: [] })
+                          }
+                        >
+                          Add stop
+                        </button>
+                      ) : (
+                        <button
+                          className="outline"
+                          onClick={() =>
+                            update({ scouted: [...s.scouted, selected] })
+                          }
+                        >
+                          Scout
+                        </button>
+                      ))}
+                  </div>
                 </section>
               )}
+              {!planning && !result && (
+                <section className="panel activities">
+                  <h2 className="panel-title">
+                    Choose activities <small>STEP 2</small>
+                  </h2>
+                  <p>
+                    Activities take place at your final stop. Switching hosts
+                    moves that stop to the end and replaces its activities.
+                  </p>
+                  {Array.from(new Set([...p.stops].reverse()))
+                    .filter((id) => r.activities.includes(id))
+                    .map((id) => (
+                      <button
+                        key={id}
+                        className="slot"
+                        onClick={() => {
+                          if (id === host) edit({ acts: [...p.acts, id] })
+                          else {
+                            const stops = p.stops.slice()
+                            stops.splice(stops.lastIndexOf(id), 1)
+                            edit({ stops: [...stops, id], acts: [id] })
+                          }
+                        }}
+                      >
+                        <span>
+                          <strong>{item(id).activity}</strong>
+                          <small>
+                            {item(id).name} · RM{item(id).fee} · {item(id).play}{' '}
+                            min
+                          </small>
+                        </span>
+                        {id === host
+                          ? 'Add +'
+                          : p.acts.length
+                            ? 'Move last & replace'
+                            : 'Move last & add'}
+                      </button>
+                    ))}
+                </section>
+              )}
+            </div>
+            <div>
+              <aside className="panel side">
+                <h2 className="panel-title">
+                  {result ? 'Run results' : 'Your itinerary'}
+                </h2>
+                <div className="side-body">
+                  {result ? (
+                    <>
+                      <div className="grade">{score.grade}</div>
+                      <h3>
+                        {
+                          (
+                            {
+                              S: 'It Actually Happened',
+                              A: 'Solid Plan',
+                              B: 'Close Enough',
+                              C: 'Needs Work',
+                              D: 'Barely Made It',
+                              F: 'Next Time Lah',
+                            } as Record<string, string>
+                          )[score.grade]
+                        }
+                      </h3>
+                      <p>
+                        {score.attendance}/4 attending · {score.average}%
+                        satisfaction
+                      </p>
+                      {s.runs <= 3 && <p>Unlocked {tools[2 + s.runs]}</p>}
+                      <p>{describe(r, p)}</p>
+                    </>
+                  ) : (
+                    <>
+                      <label className="time">
+                        Date
+                        <select
+                          value={p.day}
+                          onChange={(e) =>
+                            edit({ day: Number(e.target.value) })
+                          }
+                        >
+                          {r.dates.map((d, i) => (
+                            <option key={d} value={i}>
+                              {d}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {planning ? (
+                        <List
+                          ids={p.stops}
+                          change={(stops) => edit({ stops, acts: [] })}
+                        />
+                      ) : (
+                        <>
+                          <p>{p.stops.map((i) => item(i).name).join(' → ')}</p>
+                          <List
+                            ids={p.acts}
+                            activity
+                            change={(acts) => edit({ acts })}
+                          />
+                          <button
+                            className="outline"
+                            onClick={() => update({ stage: 'locations' })}
+                          >
+                            Edit locations
+                          </button>
+                        </>
+                      )}
+                      {!p.stops.length && (
+                        <div className="empty">
+                          Scout a map pin to add your first stop.
+                        </div>
+                      )}
+                    </>
+                  )}
+                  <div className="cost">
+                    Per person <strong>RM{score.cost}</strong>
+                  </div>
+                  <p>
+                    Session · {score.length} / {score.cap} min
+                  </p>
+                  {!result ? (
+                    <>
+                      <div role="status">
+                        {s.retry && <p>One retry left. {s.feedback}</p>}
+                      </div>
+                      {planning ? (
+                        <button
+                          className="primary"
+                          disabled={new Set(p.stops).size < 2}
+                          onClick={() => update({ stage: 'activities' })}
+                        >
+                          Choose activities
+                        </button>
+                      ) : (
+                        <button
+                          className="primary"
+                          disabled={!score.valid}
+                          onClick={submit}
+                        >
+                          {s.retry ? 'Submit final plan' : 'Send the plan'}
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        className="outline"
+                        aria-expanded={details}
+                        onClick={() => expand(!details)}
+                      >
+                        {details ? 'Show less' : 'Learn more'}
+                      </button>
+                      {details &&
+                        score.people.map((f) => (
+                          <p key={f.name}>
+                            <strong>
+                              {f.name} · {f.score}%
+                            </strong>
+                            <small>
+                              {rules.base +
+                                ' base · ' +
+                                f.bonuses
+                                  .map((b) => b.label + ' +' + b.points)
+                                  .join(' · ') +
+                                ' (max 100)'}
+                              {f.issues.length > 0 && (
+                                <strong>
+                                  {' '}
+                                  · Attendance blocked, score set to zero.{' '}
+                                  {f.issues.join(' · ')}
+                                </strong>
+                              )}
+                            </small>
+                          </p>
+                        ))}
+                      {!sim && !incident && (
+                        <button
+                          className="primary"
+                          onClick={() => void outing()}
+                        >
+                          Try the outing
+                        </button>
+                      )}
+                      {incident && (
+                        <div className="responses">
+                          <p>
+                            {affected.name}
+                            {cancellation
+                              ? ' may cancel. ' + affected.issues.join(', ')
+                              : ' needs help covering a shared expense.'}
+                          </p>
+                          <button className="outline" onClick={() => begin(p)}>
+                            Keep the plan
+                          </button>
+                          {!cancellation && (
+                            <button
+                              className="outline"
+                              onClick={() => begin(p, 8)}
+                            >
+                              Cover RM8 each
+                            </button>
+                          )}
+                          {s.backup && (
+                            <button
+                              className="outline"
+                              onClick={() =>
+                                begin({
+                                  ...s.backup!,
+                                  shield: p.shield,
+                                  booking: p.booking,
+                                })
+                              }
+                            >
+                              Use backup
+                            </button>
+                          )}
+                          <button
+                            className="outline"
+                            onClick={() => begin(p, 0, affected.name)}
+                          >
+                            Continue without {affected.name}
+                          </button>
+                        </div>
+                      )}
+                      {sim && (
+                        <>
+                          <p>
+                            Outing ·{' '}
+                            {step < sim.stops.length
+                              ? item(sequence[step]).name
+                              : item(sequence[step]).activity}{' '}
+                            ·{' '}
+                            {
+                              session.people.filter(
+                                (f) => f.score && f.name !== absent,
+                              ).length
+                            }{' '}
+                            attending · RM{session.cost}
+                          </p>
+                          <button
+                            className="primary"
+                            onClick={() =>
+                              step + 1 === sequence.length
+                                ? simulate(null)
+                                : move(step + 1)
+                            }
+                          >
+                            {step + 1 === sequence.length
+                              ? 'Finish outing'
+                              : 'Next step'}
+                          </button>
+                        </>
+                      )}
+                      <button
+                        className="primary"
+                        onClick={() => void restart(r.mode)}
+                      >
+                        Play again
+                      </button>
+                    </>
+                  )}
+                </div>
+              </aside>
               {!result && (
                 <section className="panel toolkit">
                   <h2 className="panel-title">
@@ -601,23 +932,28 @@ function App() {
                   </h2>
                   <div className="tools">
                     {tools.map((name, i) => (
-                      <button
-                        className="outline"
-                        key={name}
-                        title={notes[i]}
-                        disabled={used.includes(i) || i >= unlocked}
-                        onClick={() => power(i)}
-                      >
-                        <span>
-                          {name} ·{' '}
-                          {i >= unlocked
-                            ? 'Locked'
-                            : used.includes(i)
-                              ? 'Used'
-                              : '1 use'}
-                          <small>{notes[i]}</small>
+                      <div className="power" key={name}>
+                        <button
+                          className="outline"
+                          aria-describedby={'tip' + i}
+                          aria-disabled={used.includes(i) || i >= unlocked}
+                          onClick={() => {
+                            if (!used.includes(i) && i < unlocked) power(i)
+                          }}
+                        >
+                          {name}
+                          <b>
+                            {i >= unlocked
+                              ? 'Locked'
+                              : used.includes(i)
+                                ? '0'
+                                : '1'}
+                          </b>
+                        </button>
+                        <span role="tooltip" id={'tip' + i}>
+                          {notes[i]}
                         </span>
-                      </button>
+                      </div>
                     ))}
                   </div>
                   <div className="tool-status" aria-live="polite">
@@ -655,226 +991,6 @@ function App() {
                 </section>
               )}
             </div>
-            <aside className="panel side">
-              <h2 className="panel-title">
-                {result ? 'Run results' : 'Your itinerary'}
-              </h2>
-              <div className="side-body">
-                {result ? (
-                  <>
-                    <div className="grade">{score.grade}</div>
-                    <h3>
-                      {
-                        (
-                          {
-                            S: 'It Actually Happened',
-                            A: 'Solid Plan',
-                            B: 'Close Enough',
-                            C: 'Needs Work',
-                            D: 'Barely Made It',
-                            F: 'Next Time Lah',
-                          } as Record<string, string>
-                        )[score.grade]
-                      }
-                    </h3>
-                    <p>
-                      {score.attendance}/4 attending · {score.average}%
-                      satisfaction
-                    </p>
-                    {s.runs <= 3 && <p>Unlocked {tools[2 + s.runs]}</p>}
-                    <p>{describe(r, p)}</p>
-                  </>
-                ) : (
-                  <>
-                    <label className="time">
-                      Date
-                      <select
-                        value={p.day}
-                        onChange={(e) => edit({ day: Number(e.target.value) })}
-                      >
-                        {r.dates.map((d, i) => (
-                          <option key={d} value={i}>
-                            {d}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    {planning ? (
-                      <List
-                        ids={p.stops}
-                        change={(stops) => edit({ stops, acts: [] })}
-                      />
-                    ) : (
-                      <>
-                        <p>{p.stops.map((i) => item(i).name).join(' → ')}</p>
-                        <List
-                          ids={p.acts}
-                          activity
-                          change={(acts) => edit({ acts })}
-                        />
-                        <button
-                          className="outline"
-                          onClick={() => update({ stage: 'locations' })}
-                        >
-                          Edit locations
-                        </button>
-                      </>
-                    )}
-                    {!p.stops.length && (
-                      <div className="empty">
-                        Scout a map pin to add your first stop.
-                      </div>
-                    )}
-                  </>
-                )}
-                <div className="cost">
-                  Per person <strong>RM{score.cost}</strong>
-                </div>
-                <p>
-                  Session · {score.length} / {score.cap} min
-                </p>
-                {!result ? (
-                  <>
-                    <div role="status">
-                      {s.retry && <p>One retry left. {s.feedback}</p>}
-                    </div>
-                    {planning ? (
-                      <button
-                        className="primary"
-                        disabled={new Set(p.stops).size < 2}
-                        onClick={() => update({ stage: 'activities' })}
-                      >
-                        Choose activities
-                      </button>
-                    ) : (
-                      <button
-                        className="primary"
-                        disabled={!score.valid}
-                        onClick={submit}
-                      >
-                        {s.retry ? 'Submit final plan' : 'Send the plan'}
-                      </button>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    {score.people.map((f) => (
-                      <p key={f.name}>
-                        <strong>
-                          {f.name} · {f.score}%
-                        </strong>
-                        <small>
-                          {f.issues.join(' · ') ||
-                            '82 base · ' +
-                              f.bonuses
-                                .map((b) => b.label + ' +' + b.points)
-                                .join(' · ') +
-                              ' (max 100)'}
-                        </small>
-                      </p>
-                    ))}
-                    <h2>Ideal Route</h2>
-                    <p>
-                      {r.dates[goal.day]} · {ideal.average}% · RM{ideal.cost} ·{' '}
-                      {ideal.length} min
-                    </p>
-                    {goal.stops.map((id, i) => (
-                      <button
-                        key={id}
-                        className="slot"
-                        onClick={() => update({ selected: id })}
-                      >
-                        {i + 1}. {item(id).name} · {item(id).length} min
-                      </button>
-                    ))}
-                    <p>
-                      Finish with {item(pin).activity} · {item(pin).play} min
-                    </p>
-                    {!sim && !incident && (
-                      <button className="primary" onClick={() => void outing()}>
-                        Try the outing
-                      </button>
-                    )}
-                    {incident && (
-                      <div className="responses">
-                        <p>
-                          {affected.name}
-                          {cancellation
-                            ? ' may cancel. ' + affected.issues.join(', ')
-                            : ' needs help covering a shared expense.'}
-                        </p>
-                        <button className="outline" onClick={() => begin(p)}>
-                          Keep the plan
-                        </button>
-                        {!cancellation && (
-                          <button
-                            className="outline"
-                            onClick={() => begin(p, 8)}
-                          >
-                            Cover RM8 each
-                          </button>
-                        )}
-                        {s.backup && (
-                          <button
-                            className="outline"
-                            onClick={() =>
-                              begin({
-                                ...s.backup!,
-                                shield: p.shield,
-                                booking: p.booking,
-                              })
-                            }
-                          >
-                            Use backup
-                          </button>
-                        )}
-                        <button
-                          className="outline"
-                          onClick={() => begin(p, 0, affected.name)}
-                        >
-                          Continue without {affected.name}
-                        </button>
-                      </div>
-                    )}
-                    {sim && (
-                      <>
-                        <p>
-                          Outing ·{' '}
-                          {step < sim.stops.length
-                            ? item(sequence[step]).name
-                            : item(sequence[step]).activity}{' '}
-                          ·{' '}
-                          {
-                            session.people.filter(
-                              (f) => f.score && f.name !== absent,
-                            ).length
-                          }{' '}
-                          attending · RM{session.cost}
-                        </p>
-                        <button
-                          className="primary"
-                          onClick={() =>
-                            step + 1 === sequence.length
-                              ? simulate(null)
-                              : move(step + 1)
-                          }
-                        >
-                          {step + 1 === sequence.length
-                            ? 'Finish outing'
-                            : 'Next step'}
-                        </button>
-                      </>
-                    )}
-                    <button
-                      className="primary"
-                      onClick={() => void restart(r.mode)}
-                    >
-                      Play again
-                    </button>
-                  </>
-                )}
-              </div>
-            </aside>
           </main>
         </fieldset>
       </div>

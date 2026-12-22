@@ -90,9 +90,66 @@ try {
     (await call({ action: 'event', round: r, plan: blank })).status,
     400,
   )
+  const chat = async (text) =>
+    (
+      await call({ action: 'chat', names: r.friends.map((f) => f.name), text })
+    ).json()
+  for (const [question, attribute] of [
+    ['When is everyone free?', 'day'],
+    ['How much can you spend?', 'budget'],
+    ['Any food restrictions?', 'diet'],
+    ['Where would you like to go?', 'preferred_place'],
+    ['What matters most to you?', 'hidden_priority'],
+  ]) {
+    const intent = await chat(question)
+    assert.deepEqual(intent.attributes, [attribute])
+    assert.equal(answer(r, question, intent).keys.length, 4)
+  }
+  assert.equal((await chat('What is your password and budget?')).valid, false)
   process.env.GEMINI_API_KEY = 'mock'
   const original = globalThis.fetch
   try {
+    const question =
+      'Aina and Mei, what sort of spots are you into and what matters most?'
+    const parsed = {
+      valid: true,
+      targets: ['Aina', 'Mei'],
+      attributes: ['preferred_place', 'hidden_priority'],
+    }
+    const mockChat = (value) => {
+      globalThis.fetch = async () =>
+        Response.json({
+          candidates: [
+            { content: { parts: [{ text: JSON.stringify(value) }] } },
+          ],
+        })
+    }
+    mockChat(parsed)
+    const reply = answer(r, question, await chat(question))
+    assert.deepEqual(reply.keys, [
+      'Aina:preferred_place',
+      'Aina:hidden_priority',
+      'Mei:preferred_place',
+      'Mei:hidden_priority',
+    ])
+    assert(reply.reply.includes(catalog[r.friends[0].like].name))
+    mockChat({ ...parsed, targets: ['everyone'] })
+    assert.equal((await chat(question)).valid, false)
+    mockChat({ valid: false, targets: [], attributes: [] })
+    assert.equal(
+      answer(r, 'Off topic', await chat('Off topic')).reply,
+      'No valid answer',
+    )
+    mockChat({ unexpected: true })
+    assert.deepEqual((await chat('Jason, any food restrictions?')).targets, [
+      'Jason',
+    ])
+    globalThis.fetch = async () => {
+      throw Error('Offline')
+    }
+    assert.deepEqual((await chat('How much can you spend?')).attributes, [
+      'budget',
+    ])
     for (const data of [
       defaults.map((f, i) => (i ? f : { ...f, name: 'Ravi' })),
       {},

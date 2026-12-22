@@ -192,6 +192,18 @@ export function generate(mode: Round['mode'], people = defaults): Round {
   solve(round, blank)
   return round
 }
+export const rules = {
+  base: 82,
+  favourite: 12,
+  preferred: 4,
+  budget: 3,
+  activity: 3,
+  birthday: 5,
+  shield: 8,
+  session: 150,
+  booking: 20,
+  threshold: 90,
+}
 export function evaluate(r: Round, p: Plan, extra = 0) {
   const { stops, acts, day } = p
   const host = stops.at(-1)
@@ -207,9 +219,12 @@ export function evaluate(r: Round, p: Plan, extra = 0) {
   const length =
     stops.reduce((n, id) => n + item(id).length, 0) +
     acts.reduce((n, id) => n + item(id).play, 0)
-  const cap = p.booking === host && host !== undefined ? 170 : 150
+  const cap =
+    p.booking === host && host !== undefined
+      ? rules.session + rules.booking
+      : rules.session
   const people = r.friends.map((f) => {
-    const limit = f.budget + f.buffer + (p.shield ? 8 : 0)
+    const limit = f.budget + f.buffer + (p.shield ? rules.shield : 0)
     const issues: string[] = []
     if (!valid)
       issues.push(
@@ -225,13 +240,22 @@ export function evaluate(r: Round, p: Plan, extra = 0) {
       )
     if (mismatch) issues.push(mismatch.name + ' has no ' + f.diet + ' option')
     const bonuses = [
-      { label: 'Favourite stop', points: stops.includes(f.like) ? 12 : 0 },
-      { label: 'Preferred day', points: day === f.preferred ? 4 : 0 },
-      { label: 'Within stated budget', points: cost <= f.budget ? 3 : 0 },
-      { label: 'Hosted activity', points: valid ? 3 : 0 },
+      {
+        label: 'Favourite stop',
+        points: stops.includes(f.like) ? rules.favourite : 0,
+      },
+      {
+        label: 'Preferred day',
+        points: day === f.preferred ? rules.preferred : 0,
+      },
+      {
+        label: 'Within stated budget',
+        points: cost <= f.budget ? rules.budget : 0,
+      },
+      { label: 'Hosted activity', points: valid ? rules.activity : 0 },
       {
         label: 'Birthday surprise',
-        points: r.mode === 'Birthday Mission' ? 5 : 0,
+        points: r.mode === 'Birthday Mission' ? rules.birthday : 0,
       },
     ].filter((b) => b.points)
     return {
@@ -241,13 +265,17 @@ export function evaluate(r: Round, p: Plan, extra = 0) {
       bonuses,
       score: issues.length
         ? 0
-        : Math.min(100, 82 + bonuses.reduce((n, b) => n + b.points, 0)),
+        : Math.min(100, rules.base + bonuses.reduce((n, b) => n + b.points, 0)),
     }
   })
   const attendance = people.filter((f) => !f.issues.length).length
   const average = people.reduce((n, f) => n + f.score, 0) / 4
   const grade =
-    attendance === 4 ? (average >= 90 ? 'S' : 'A') : 'FDCB'[attendance]
+    attendance === 4
+      ? average >= rules.threshold
+        ? 'S'
+        : 'A'
+      : 'FDCB'[attendance]
   return { people, attendance, average, grade, cost, length, cap, valid }
 }
 export function solve(r: Round, p: Plan) {

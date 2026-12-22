@@ -15,3 +15,11 @@ Reviewed 2026-12-22 after Phase 3. See [requirements](PROJECT_CONTEXT.md) and [w
 Run node phase3.test.mjs and npm run build from plan-lah/. The suite checks 1,500 generated rounds, host compatibility, diets, spending, pacing, hints, chat and mocked provider responses. Chrome checks covered both modes, Enter and Send, scoped reveals, rejection, retry reload, first-try S, keyboard sorting, 360px layout, powers and backup play. Live hosting and Gemini remain unverified. Vite reports a chunk over 500 kB.
 
 Current scope uses a signature activity per host and a shared session limit. History-based affinity bonuses, richer profiles, a guided ideal-route walkthrough, extra modes and leaderboards remain outside this pass. No organizer rubric or measured play time has been verified.
+
+## Workspace and intent matching · 2026-12-22
+
+The desktop layout uses 28/44/28 columns and collapses at smaller widths. The overview legend shares numeric rules with evaluate. Chat now supports multiple named friends and topics including favourite place and priority. Priority summarizes a diet or budget concern and adds no score. History is not modeled. Only message text and character names go to the chat classifier. The server validates structured targets and attributes. Local templates render replies from the saved round. Regular Vite uses the fallback matcher. Netlify Dev with VITE_LIVE_AI=true or deployment enables the function route and GEMINI_API_KEY stays server-side.
+
+Activities are limited to selected stops. Switching hosts moves the chosen stop to the end and replaces previous activities. Results show details on demand and animate a numbered ideal path only below S. Simulation uses its own route.
+
+Production build and node phase3.test.mjs passed with mocked Gemini intent responses and fallback checks. Chrome verified Send, Enter, two-person reveals, invalid messages, hover help, center swap, switching hosts, saved retry, simulation and all six results grades using controlled saves. No console errors were observed. Live provider access and deployment remain unverified.

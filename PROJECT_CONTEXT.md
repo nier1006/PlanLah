@@ -128,3 +128,6 @@ Remaining development priorities
 These owner instructions supersede conflicting Cloud details above. Show real character names throughout. Send and Enter must handle scoped deterministic chat, reject unsupported questions with “No valid answer” and reveal only requested fields. Remove arrival windows, transit and distance-based timing throughout. Keep day/date availability and overall session pacing.
 
 Limit the 20 locations to Entertainment, Food, Beverage and Shopping. Sample six locations and six activities per round. Guarantee a compatible ideal outing with at least two distinct locations and one activity for all four friends within date, food and effective budget constraints. Ground all toolkit feedback, retry hints and final grading in the same scenario and solver. See [local status](IMPLEMENTATION_STATUS.md) for implementation choices and verification.
+## Workspace and chat update · 2026-12-22
+
+Keep the four friend cards and scoring legend below a compact header. The written desktop order is group chat, map or filtered activities, then itinerary above compact powers with tooltips. Use server-side Gemini only to match chat targets and attributes. Resolve responses and reveals deterministically. Keep grades and solver deterministic. Show score details on demand and draw the ideal path only on the results map for grades below S.
